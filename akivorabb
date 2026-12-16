@@ -1,4 +1,4 @@
--- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno (стабильная сборка)
+-- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -56,7 +56,7 @@ local state = {
 	equippedAccessories = {},
 }
 
--- Безопасный клик (без getconnections и без зависаний)
+-- Безопасный клик
 local lastClickTime = 0
 local function performClick(minDelay)
 	local now = os.clock()
@@ -298,7 +298,7 @@ trigDesc.TextWrapped = true
 trigDesc.TextXAlignment = Enum.TextXAlignment.Left
 trigDesc.TextYAlignment = Enum.TextYAlignment.Top
 trigDesc.TextColor3 = THEME.TextMuted
-trigDesc.Text = "Расчёт скорости мяча и дистанции до цели для точного парирования."
+trigDesc.Text = "Ранний расчёт скорости, вектора подлёта и пинга для отбивания с запасом."
 trigDesc.Parent = triggerCard
 
 createToggle(triggerCard, UDim2.new(1, -58, 0, 14), false, function(val)
@@ -382,7 +382,7 @@ keybindBtn.MouseButton1Click:Connect(function()
 	keybindBtn.Text = "..."
 end)
 
--- 3. ЭКИПИРОВКА АКСЕССУАРОВ ПО ID
+-- 3. ЭКИПИРОВКА АКСЕССУАРОВ ПО ID (ВИЗУАЛЬНАЯ)
 local equipCard = createCard(116, 3)
 
 local equipTitle = Instance.new("TextLabel")
@@ -393,7 +393,7 @@ equipTitle.Font = Enum.Font.GothamBold
 equipTitle.TextSize = 14
 equipTitle.TextXAlignment = Enum.TextXAlignment.Left
 equipTitle.TextColor3 = THEME.TextMain
-equipTitle.Text = "Экипировка по ID (Каталог)"
+equipTitle.Text = "Визуальный аксессуар по ID"
 equipTitle.Parent = equipCard
 
 local idBox = Instance.new("TextBox")
@@ -402,10 +402,10 @@ idBox.Position = UDim2.fromOffset(12, 38)
 idBox.BackgroundColor3 = THEME.BgInput
 idBox.Font = Enum.Font.GothamMedium
 idBox.TextSize = 13
-idBox.PlaceholderText = "Введите Asset ID..."
+idBox.PlaceholderText = "ID или ссылка (напр. 215718515)"
 idBox.PlaceholderColor3 = THEME.TextMuted
 idBox.TextColor3 = THEME.TextMain
-idBox.Text = ""
+idBox.Text = "215718515"
 idBox.ClearTextOnFocus = false
 idBox.Parent = equipCard
 addCorner(idBox, 7)
@@ -431,7 +431,7 @@ statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 11
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextColor3 = THEME.TextMuted
-statusLabel.Text = "Статус: ожидает ID аксессуара"
+statusLabel.Text = "Статус: готов (215718515 — Fiery Horns)"
 statusLabel.Parent = equipCard
 
 -- Сворачивание / разворачивание квадратика
@@ -546,7 +546,6 @@ local function triggerParryAction(character, rootPart, ball)
 		end
 	end
 
-	-- Точечный поиск только стандартных папок без GetDescendants()
 	local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
 	local parryButtonPress = remotesFolder and remotesFolder:FindFirstChild("ParryButtonPress")
 	if parryButtonPress and parryButtonPress:IsA("RemoteEvent") then
@@ -581,24 +580,43 @@ RunService.Heartbeat:Connect(function(dt)
 		return
 	end
 
-	local distance = (rootPart.Position - ball.Position).Magnitude
-	local speed = getBallSpeed(ball)
+	local toPlayer = rootPart.Position - ball.Position
+	local distance = toPlayer.Magnitude
+	if distance < 0.5 then
+		return
+	end
+
+	local dirToPlayer = toPlayer.Unit
+	local vel = ball.AssemblyLinearVelocity
+	local closingSpeed = vel:Dot(dirToPlayer)
+	local speed = math.max(getBallSpeed(ball), closingSpeed)
 	if speed < 1 then
 		return
 	end
 
-	local timeToImpact = distance / speed
+	-- Срабатываем, если мяч летит к игроку или уже близко
+	local isApproaching = closingSpeed > 2 or distance <= (state.fullSmashEnabled and 34 or 24)
+	if not isApproaching then
+		return
+	end
+
 	local ping = 0
 	pcall(function()
 		ping = localPlayer:GetNetworkPing()
 	end)
 
-	local threshold = state.fullSmashEnabled
-		and math.clamp(0.68 + ping * 0.6 + dt * 1.5, 0.55, 1.35)
-		or math.clamp(0.45 + ping * 0.5 + dt, 0.35, 0.95)
+	local effectiveSpeed = math.max(closingSpeed, speed * 0.85)
+	local timeToImpact = distance / effectiveSpeed
+	local pingCompensation = ping * 1.15 + math.min(dt, 0.05)
 
-	local maxDist = state.fullSmashEnabled and 65 or 42
-	local cooldown = state.fullSmashEnabled and 0.06 or 0.14
+	-- Увеличенный ранний порог срабатывания
+	local threshold = state.fullSmashEnabled
+		and math.clamp(1.08 + pingCompensation, 0.88, 1.90)
+		or math.clamp(0.78 + pingCompensation, 0.62, 1.40)
+
+	local speedBonus = speed * 0.15
+	local maxDist = (state.fullSmashEnabled and 88 or 64) + speedBonus
+	local cooldown = state.fullSmashEnabled and 0.05 or 0.11
 	local now = os.clock()
 
 	if distance <= maxDist and timeToImpact <= threshold and (now - lastParryTime) >= cooldown then
@@ -653,9 +671,88 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================================
--- ЛОГИКА ЭКИПИРОВКИ АКСЕССУАРОВ ПО ID
+-- ЛОГИКА ВИЗУАЛЬНОЙ ЭКИПИРОВКИ АКСЕССУАРОВ ПО ID (КЛИЕНТСКАЯ)
 -- ============================================================================
-local function attachAccessoryLocal(assetId)
+local function loadAssetInstances(assetId)
+	if typeof(getobjects) == "function" then
+		local okObj, objs = pcall(function()
+			return getobjects("rbxassetid://" .. tostring(assetId))
+		end)
+		if okObj and type(objs) == "table" and #objs > 0 then
+			return objs
+		end
+	end
+
+	local okIns, loaded = pcall(function()
+		return InsertService:LoadLocalAsset(assetId)
+	end)
+	if okIns and typeof(loaded) == "Instance" then
+		return { loaded }
+	end
+
+	return {}
+end
+
+local function attachSingleAccessory(character, humanoid, acc)
+	local handle = acc:FindFirstChild("Handle")
+	if not handle or not handle:IsA("BasePart") then
+		return false
+	end
+
+	handle.Anchored = false
+	handle.CanCollide = false
+	handle.Massless = true
+
+	-- Ищем подходящий Attachment на персонаже или ставим на голову
+	local targetAttach = nil
+	for _, child in ipairs(handle:GetChildren()) do
+		if child:IsA("Attachment") then
+			local found = character:FindFirstChild(child.Name, true)
+			if found and found:IsA("Attachment") then
+				targetAttach = found
+				break
+			end
+		end
+	end
+
+	local head = character:FindFirstChild("Head")
+	if not targetAttach and head and head:IsA("BasePart") then
+		targetAttach = head:FindFirstChild("HatAttachment") or head:FindFirstChildWhichIsA("Attachment")
+	end
+
+	if targetAttach and targetAttach.Parent and targetAttach.Parent:IsA("BasePart") then
+		local parentPart = targetAttach.Parent
+		local accAttach = handle:FindFirstChild(targetAttach.Name) or handle:FindFirstChildWhichIsA("Attachment")
+		acc.Parent = character
+		if accAttach and accAttach:IsA("Attachment") then
+			handle.CFrame = parentPart.CFrame * targetAttach.CFrame * accAttach.CFrame:Inverse()
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = parentPart
+			weld.Part1 = handle
+			weld.Parent = handle
+		else
+			handle.CFrame = parentPart.CFrame * CFrame.new(0, 0.45, 0)
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = parentPart
+			weld.Part1 = handle
+			weld.Parent = handle
+		end
+		table.insert(state.equippedAccessories, acc)
+		return true
+	end
+
+	local okAdd = pcall(function()
+		humanoid:AddAccessory(acc)
+	end)
+	if okAdd then
+		table.insert(state.equippedAccessories, acc)
+		return true
+	end
+
+	return false
+end
+
+local function attachAccessoryVisual(assetId)
 	if state.isEquipping then
 		return
 	end
@@ -674,31 +771,49 @@ local function attachAccessoryLocal(assetId)
 	statusLabel.Text = "Статус: загрузка ID " .. tostring(assetId) .. "..."
 
 	task.spawn(function()
-		local ok, loaded = pcall(function()
-			return InsertService:LoadLocalAsset(assetId)
-		end)
-
+		local roots = loadAssetInstances(assetId)
 		if not state.running or not humanoid.Parent then
 			state.isEquipping = false
 			return
 		end
 
-		if ok and typeof(loaded) == "Instance" then
-			if loaded:IsA("Accessory") then
+		local attachedCount = 0
+		local accessoryName = nil
+
+		for _, root in ipairs(roots) do
+			if root:IsA("Accessory") then
+				if attachSingleAccessory(character, humanoid, root) then
+					attachedCount += 1
+					accessoryName = root.Name
+				else
+					root:Destroy()
+				end
+			else
+				for _, desc in ipairs(root:GetDescendants()) do
+					if desc:IsA("Accessory") then
+						local cloneAcc = desc:Clone()
+						if attachSingleAccessory(character, humanoid, cloneAcc) then
+							attachedCount += 1
+							accessoryName = accessoryName or cloneAcc.Name
+						else
+							cloneAcc:Destroy()
+						end
+					end
+				end
 				pcall(function()
-					humanoid:AddAccessory(loaded)
+					root:Destroy()
 				end)
-				table.insert(state.equippedAccessories, loaded)
-				statusLabel.TextColor3 = THEME.Success
-				statusLabel.Text = "Статус: надето -> " .. loaded.Name
-				state.isEquipping = false
-				return
 			end
-			loaded:Destroy()
 		end
 
-		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-		statusLabel.Text = "Статус: не удалось загрузить ID " .. tostring(assetId)
+		if attachedCount > 0 then
+			statusLabel.TextColor3 = THEME.Success
+			statusLabel.Text = "Надето (визуально): " .. tostring(accessoryName or assetId)
+		else
+			statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+			statusLabel.Text = "Не надето: проверьте ID или доступ ассета"
+		end
+
 		state.isEquipping = false
 	end)
 end
@@ -711,7 +826,7 @@ equipBtn.MouseButton1Click:Connect(function()
 		statusLabel.Text = "Статус: введите корректный числовой ID"
 		return
 	end
-	attachAccessoryLocal(assetId)
+	attachAccessoryVisual(assetId)
 end)
 
 localPlayer.CharacterAdded:Connect(function()
