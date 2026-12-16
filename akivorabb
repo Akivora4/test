@@ -136,6 +136,75 @@ local function addStroke(parent, col, th, tr)
 	s.Parent = parent
 end
 
+-- ============================================================================
+-- ВИЗУАЛЬНЫЙ КРУГ ЗОНЫ АВТО-ПЕРРИ
+-- ============================================================================
+local parryZonePart = nil
+local parryZoneMesh = nil
+
+local function destroyParryZone()
+	if parryZonePart then
+		pcall(function()
+			parryZonePart:Destroy()
+		end)
+		parryZonePart = nil
+		parryZoneMesh = nil
+	end
+end
+
+local function ensureParryZone()
+	if parryZonePart and parryZonePart.Parent then
+		return parryZonePart, parryZoneMesh
+	end
+	destroyParryZone()
+
+	local ok, part = pcall(function()
+		local p = Instance.new("Part")
+		p.Name = "ParryZoneCircle"
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p.Material = Enum.Material.Neon
+		p.Color = THEME.NeonOrange
+		p.Transparency = 0.68
+		p.Size = Vector3.new(1, 0.14, 1)
+
+		local mesh = Instance.new("CylinderMesh")
+		mesh.Scale = Vector3.new(18, 1, 18)
+		mesh.Parent = p
+
+		p.Parent = Workspace
+		return p, mesh
+	end)
+
+	if ok and part then
+		parryZonePart = part
+		parryZoneMesh = part:FindFirstChildOfClass("CylinderMesh")
+		return parryZonePart, parryZoneMesh
+	end
+	return nil, nil
+end
+
+local function updateParryZone(hrp, radius, isStrictTarget)
+	local zone, mesh = ensureParryZone()
+	if not zone or not hrp then
+		return
+	end
+	local diameter = math.clamp(radius * 2, 12, 120)
+	local pos = Vector3.new(hrp.Position.X, hrp.Position.Y - 2.6, hrp.Position.Z)
+	zone.CFrame = CFrame.new(pos)
+	zone.Color = isStrictTarget and THEME.BrightOrange or THEME.NeonOrange
+	zone.Transparency = isStrictTarget and 0.45 or 0.72
+	if mesh then
+		mesh.Scale = Vector3.new(diameter, 1, diameter)
+	else
+		zone.Size = Vector3.new(diameter, 0.14, diameter)
+	end
+end
+
+-- GUI
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "NeonOrangeMenu"
 screenGui.ResetOnSpawn = false
@@ -144,6 +213,7 @@ screenGui.Parent = guiParent
 screenGui.Destroying:Connect(function()
 	state.active = false
 	state.macroHolding = false
+	destroyParryZone()
 end)
 
 local mainFrame = Instance.new("Frame")
@@ -254,7 +324,7 @@ trigLbl.Font = Enum.Font.GothamBold
 trigLbl.TextSize = 14
 trigLbl.TextXAlignment = Enum.TextXAlignment.Left
 trigLbl.TextColor3 = THEME.TextMain
-trigLbl.Text = "Авто-парирование (Smart TTI)"
+trigLbl.Text = "Авто-парирование (Зона + Курс)"
 trigLbl.Parent = trigCard
 
 local trigInfo = Instance.new("TextLabel")
@@ -270,7 +340,13 @@ trigInfo.Parent = trigCard
 
 makeToggle(trigCard, UDim2.new(1, -58, 0, 12), function(v)
 	state.triggerEnabled = v
-	trigInfo.Text = v and "Активно: стабильно при беге и прыжке" or "Отключено"
+	if v then
+		ensureParryZone()
+		trigInfo.Text = "Круг активен: ждём мяч строго на вас"
+	else
+		destroyParryZone()
+		trigInfo.Text = "Отключено"
+	end
 end)
 
 local smashRow = Instance.new("Frame")
@@ -429,11 +505,10 @@ miniSquare.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================================
--- ТОЧНЫЙ ТРИГГЕР-БОТ: УСТОЙЧИВ К БЕГУ, ПРЫЖКАМ И ЗАКРУТКЕ МЯЧА
+-- АВТО-ПЕРРИ ПО ЗОНЕ (КРУГУ) + СТРОГАЯ ПРОВЕРКА КУРСА НА ВАС
 -- ============================================================================
 local trackedBall = nil
 local prevBallPos = nil
-local prevClosingSpeed = 0
 local lastParryTime = 0
 local parriedForCurrentTarget = false
 local lastTargetName = nil
@@ -565,24 +640,6 @@ local function executeParry(char, hrp, ball)
 	clickOnce(0.015)
 end
 
-local function solveTimeToImpact(dist, closingSpeed, accel)
-	if closingSpeed <= 0.5 and accel <= 0.5 then
-		return math.huge
-	end
-	if math.abs(accel) < 1.0 then
-		return dist / math.max(closingSpeed, 1)
-	end
-	local disc = closingSpeed * closingSpeed + 2 * accel * dist
-	if disc < 0 then
-		return dist / math.max(closingSpeed, 1)
-	end
-	local t = (-closingSpeed + math.sqrt(disc)) / accel
-	if t <= 0 then
-		return dist / math.max(closingSpeed, 1)
-	end
-	return t
-end
-
 local function getPingSeconds()
 	local ping = 0
 	pcall(function()
@@ -623,6 +680,7 @@ end)
 local macroTimer = 0
 RunService.Heartbeat:Connect(function(dt)
 	if not state.active then
+		destroyParryZone()
 		return
 	end
 
@@ -637,18 +695,18 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	if not state.triggerEnabled then
+		destroyParryZone()
 		trackedBall = nil
 		prevBallPos = nil
 		parriedForCurrentTarget = false
 		lastTargetName = nil
-		trigInfo.Text = "Отключено"
 		return
 	end
 
 	local char = localPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not hrp or not hrp:IsA("BasePart") then
+		destroyParryZone()
 		trackedBall = nil
 		prevBallPos = nil
 		return
@@ -660,7 +718,8 @@ RunService.Heartbeat:Connect(function(dt)
 		prevBallPos = nil
 		parriedForCurrentTarget = false
 		lastTargetName = nil
-		trigInfo.Text = "Мяч не на вас (пропуск)"
+		updateParryZone(hrp, 10, false)
+		trigInfo.Text = "Круг активен | Цель не вы"
 		return
 	end
 
@@ -693,59 +752,46 @@ RunService.Heartbeat:Connect(function(dt)
 		speed = attrSpeed
 	end
 
+	local pingSec = getPingSeconds()
+	local baseRadius = state.fullSmashEnabled and 14 or 10
+	local speedRadius = math.clamp(speed * (0.14 + pingSec * 0.45), 0, 42)
+	local zoneRadius = baseRadius + speedRadius
+
+	updateParryZone(hrp, zoneRadius, true)
+
 	if speed <= 3 then
-		trigInfo.Text = string.format("Мяч стоит (D: %.1f)", rawDist)
+		trigInfo.Text = string.format("В зоне: %.0f | Мяч стоит", zoneRadius)
 		return
 	end
 
-	local dirToPlayer = toPlayer / rawDist
-	local myVel = hrp.AssemblyLinearVelocity
-	local isMovingOrAir = (myVel.Magnitude > 2) or (hum and hum.FloorMaterial == Enum.Material.Air)
-
-	-- Относительная скорость сближения с учётом твоего бега и прыжка
-	local relVel = vel - myVel
-	local closingSpeed = relVel:Dot(dirToPlayer)
-	if typeof(attrSpeed) == "number" and attrSpeed > 2 and closingSpeed > 1.5 then
-		closingSpeed = math.max(closingSpeed, attrSpeed * 0.85)
-	end
-
-	-- Горизонтальный и полный коридор с запасом на дугу мяча и твоё движение
 	local moveDir = vel / math.max(vel.Magnitude, 0.001)
+	local dirToPlayer = toPlayer / rawDist
+
+	-- Проверка, что мяч летит строго на тебя, а не мимо
 	local projAlongDir = toPlayer:Dot(moveDir)
 	local perpDist = (toPlayer - (moveDir * projAlongDir)).Magnitude
-	local maxMissRadius = state.fullSmashEnabled and 14.0 or (isMovingOrAir and 10.5 or 8.5)
+	local maxMissRadius = state.fullSmashEnabled and 8.5 or 6.0
 
-	local closeCurveBypass = (rawDist <= 15.5) and (closingSpeed > 1.5)
-	if not closeCurveBypass then
-		if projAlongDir <= -2 or perpDist > maxMissRadius then
-			trigInfo.Text = string.format("Мимо (отклон: %.1f)", perpDist)
-			return
-		end
-		if closingSpeed <= 1.5 then
-			trigInfo.Text = string.format("Не на вас (V: %.0f)", closingSpeed)
-			return
-		end
+	if projAlongDir <= 0.5 or perpDist > maxMissRadius then
+		trigInfo.Text = string.format("В зоне: %.0f | Мимо (⊥:%.1f)", zoneRadius, perpDist)
+		return
 	end
 
-	local effectiveDist = math.max(0.1, rawDist - 4.8)
-	local effClosing = math.max(closingSpeed, 4)
-	local accel = math.clamp((effClosing - prevClosingSpeed) / safeDt, -60, 450)
-	prevClosingSpeed = effClosing
+	local closingSpeed = vel:Dot(dirToPlayer)
+	if closingSpeed <= 4 then
+		trigInfo.Text = string.format("В зоне: %.0f | Не в вас", zoneRadius)
+		return
+	end
 
-	local pingSec = getPingSeconds()
-	local tti = solveTimeToImpact(effectiveDist, effClosing, accel)
-
-	local speedLead = math.clamp(speed * 0.0011, 0, 0.15)
-	local moveBonus = isMovingOrAir and 0.04 or 0
-	local reactionWindow = (pingSec * 0.62) + (safeDt * 1.6) + speedLead + moveBonus + (state.fullSmashEnabled and 0.28 or 0.22)
-
-	local isClash = effectiveDist < 15 and effClosing > 50
-	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.13)
+	-- Срабатываем только когда мяч заходит внутрь круга зоны авто-перри
+	local insideZone = rawDist <= zoneRadius
+	local isClash = rawDist <= (zoneRadius * 0.85) and closingSpeed > 55
+	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.14)
 	local now = os.clock()
 
-	trigInfo.Text = string.format("В ВАС | V:%.0f | ⊥:%.1f | TTI:%.2fs", effClosing, perpDist, math.min(tti, 9.99))
+	trigInfo.Text = string.format("Зона:%.0f | D:%.1f | V:%.0f", zoneRadius, rawDist, closingSpeed)
 
-	if (tti <= reactionWindow or closeCurveBypass and tti <= reactionWindow + 0.08) and (now - lastParryTime) >= cooldown then
+	if insideZone and (now - lastParryTime) >= cooldown then
 		if (not parriedForCurrentTarget) or isClash or state.fullSmashEnabled then
 			lastParryTime = now
 			parriedForCurrentTarget = true
