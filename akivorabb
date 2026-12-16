@@ -1,5 +1,4 @@
---!strict
--- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno (оптимизированная версия)
+-- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno (стабильная сборка)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -12,18 +11,14 @@ local Workspace = game:GetService("Workspace")
 
 local localPlayer = Players.LocalPlayer
 
-local function getGuiParent(): Instance
+local function getGuiParent()
 	local ok, hui = pcall(function()
-		return (gethui :: any)()
+		return gethui and gethui() or nil
 	end)
 	if ok and typeof(hui) == "Instance" then
 		return hui
 	end
-	local pg = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
-	local okCore, coreGui = pcall(function()
-		return game:GetService("CoreGui")
-	end)
-	return (okCore and coreGui) or pg
+	return localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
 end
 
 local guiParent = getGuiParent()
@@ -42,7 +37,6 @@ local THEME = {
 	BgInput = Color3.fromRGB(26, 26, 32),
 	NeonOrange = Color3.fromRGB(255, 106, 0),
 	BrightOrange = Color3.fromRGB(255, 154, 46),
-	GlowOrange = Color3.fromRGB(255, 85, 0),
 	TextMain = Color3.fromRGB(245, 245, 250),
 	TextMuted = Color3.fromRGB(145, 145, 160),
 	Success = Color3.fromRGB(255, 140, 26),
@@ -59,85 +53,39 @@ local state = {
 	isListeningKey = false,
 	minimized = false,
 	isEquipping = false,
-	equippedAccessories = {} :: { Instance },
+	equippedAccessories = {},
 }
 
--- Кэширование RemoteEvent для парирования (без повторного обхода ReplicatedStorage)
-local cachedParryRemotes: { RemoteEvent } = {}
-local function refreshParryRemotes()
-	table.clear(cachedParryRemotes)
-	for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-		if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "parry", 1, true) then
-			table.insert(cachedParryRemotes, desc)
-		end
-	end
-end
-task.defer(refreshParryRemotes)
-
--- Безопасные функции ввода под Xeno
-local mouseDownState = false
-
-local function getViewportCenter(): Vector2
-	local cam = Workspace.CurrentCamera
-	if cam then
-		return Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
-	end
-	return Vector2.new(500, 500)
-end
-
-local function pressMouse1()
-	if mouseDownState then
-		return
-	end
-	mouseDownState = true
-	if typeof(mouse1press) == "function" then
-		pcall(mouse1press)
-		return
-	end
-	local center = getViewportCenter()
-	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
-	end)
-end
-
-local function releaseMouse1()
-	if not mouseDownState then
-		return
-	end
-	mouseDownState = false
-	if typeof(mouse1release) == "function" then
-		pcall(mouse1release)
-		return
-	end
-	local center = getViewportCenter()
-	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
-	end)
-end
-
-local lastSingleClickTime = 0
-local function singleClick()
+-- Безопасный клик (без getconnections и без зависаний)
+local lastClickTime = 0
+local function performClick(minDelay)
 	local now = os.clock()
-	if now - lastSingleClickTime < 0.025 then
+	if now - lastClickTime < (minDelay or 0.02) then
 		return
 	end
-	lastSingleClickTime = now
+	lastClickTime = now
 
 	if typeof(mouse1click) == "function" then
 		pcall(mouse1click)
 		return
 	end
-	pressMouse1()
-	task.delay(0.015, releaseMouse1)
+
+	local cam = Workspace.CurrentCamera
+	local cx = cam and (cam.ViewportSize.X * 0.5) or 500
+	local cy = cam and (cam.ViewportSize.Y * 0.5) or 500
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+	end)
 end
 
--- Перетаскивание мышкой
-local function makeDraggable(dragHandle: GuiObject, targetFrame: GuiObject)
+-- Перетаскивание окна
+local function makeDraggable(dragHandle, targetFrame)
 	local dragging = false
 	local dragStart = Vector3.zero
 	local startPos = UDim2.new()
 
-	dragHandle.InputBegan:Connect(function(input: InputObject)
+	dragHandle.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = input.Position
@@ -145,13 +93,13 @@ local function makeDraggable(dragHandle: GuiObject, targetFrame: GuiObject)
 		end
 	end)
 
-	dragHandle.InputEnded:Connect(function(input: InputObject)
+	dragHandle.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
 	end)
 
-	UserInputService.InputChanged:Connect(function(input: InputObject)
+	UserInputService.InputChanged:Connect(function(input)
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			targetFrame.Position = UDim2.new(
@@ -164,14 +112,14 @@ local function makeDraggable(dragHandle: GuiObject, targetFrame: GuiObject)
 	end)
 end
 
-local function addCorner(parent: Instance, radius: number)
+local function addCorner(parent, radius)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, radius)
 	corner.Parent = parent
 	return corner
 end
 
-local function addStroke(parent: Instance, color: Color3, thickness: number, transparency: number?)
+local function addStroke(parent, color, thickness, transparency)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = color
 	stroke.Thickness = thickness
@@ -191,7 +139,6 @@ screenGui.Parent = guiParent
 screenGui.Destroying:Connect(function()
 	state.running = false
 	state.macroHolding = false
-	releaseMouse1()
 end)
 
 local mainFrame = Instance.new("Frame")
@@ -203,16 +150,7 @@ mainFrame.BorderSizePixel = 0
 mainFrame.ClipsDescendants = true
 mainFrame.Parent = screenGui
 addCorner(mainFrame, 14)
-local mainStroke = addStroke(mainFrame, THEME.NeonOrange, 1.8, 0.15)
-
-local strokeGrad = Instance.new("UIGradient")
-strokeGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, THEME.BrightOrange),
-	ColorSequenceKeypoint.new(0.5, THEME.GlowOrange),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 60, 0)),
-})
-strokeGrad.Rotation = 45
-strokeGrad.Parent = mainStroke
+addStroke(mainFrame, THEME.NeonOrange, 1.8, 0.15)
 
 local header = Instance.new("Frame")
 header.Name = "Header"
@@ -267,32 +205,7 @@ miniSquare.Visible = false
 miniSquare.AutoButtonColor = false
 miniSquare.Parent = screenGui
 addCorner(miniSquare, 12)
-local miniStroke = addStroke(miniSquare, THEME.NeonOrange, 2, 0.05)
-
--- Пульсация обводки только когда видна иконка мини-окна
-task.spawn(function()
-	while state.running and screenGui.Parent do
-		if miniSquare.Visible then
-			local t1 = TweenService:Create(miniStroke, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
-				Transparency = 0.55,
-				Thickness = 1.4,
-			})
-			t1:Play()
-			t1.Completed:Wait()
-			if not (state.running and miniSquare.Visible) then
-				continue
-			end
-			local t2 = TweenService:Create(miniStroke, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
-				Transparency = 0.05,
-				Thickness = 2.3,
-			})
-			t2:Play()
-			t2.Completed:Wait()
-		else
-			task.wait(0.25)
-		end
-	end
-end)
+addStroke(miniSquare, THEME.NeonOrange, 2, 0.1)
 
 makeDraggable(header, mainFrame)
 makeDraggable(miniSquare, miniSquare)
@@ -303,8 +216,7 @@ content.Position = UDim2.fromOffset(12, 52)
 content.BackgroundTransparency = 1
 content.ScrollBarThickness = 3
 content.ScrollBarImageColor3 = THEME.NeonOrange
-content.CanvasSize = UDim2.new(0, 0, 0, 0)
-content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.CanvasSize = UDim2.fromOffset(0, 380)
 content.Parent = mainFrame
 
 local listLayout = Instance.new("UIListLayout")
@@ -312,7 +224,7 @@ listLayout.Padding = UDim.new(0, 10)
 listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 listLayout.Parent = content
 
-local function createCard(height: number, order: number): Frame
+local function createCard(height, order)
 	local card = Instance.new("Frame")
 	card.Size = UDim2.new(1, 0, 0, height)
 	card.BackgroundColor3 = THEME.BgCard
@@ -324,7 +236,7 @@ local function createCard(height: number, order: number): Frame
 	return card
 end
 
-local function createToggle(parent: Instance, pos: UDim2, initial: boolean, onChanged: (boolean) -> ())
+local function createToggle(parent, pos, initial, onChanged)
 	local active = initial
 	local track = Instance.new("TextButton")
 	track.Size = UDim2.fromOffset(46, 24)
@@ -391,9 +303,6 @@ trigDesc.Parent = triggerCard
 
 createToggle(triggerCard, UDim2.new(1, -58, 0, 14), false, function(val)
 	state.triggerEnabled = val
-	if val then
-		refreshParryRemotes()
-	end
 end)
 
 local smashLine = Instance.new("Frame")
@@ -420,7 +329,7 @@ createToggle(smashLine, UDim2.new(1, -54, 0.5, -12), false, function(val)
 	state.fullSmashEnabled = val
 end)
 
--- 2. МАКРОС (ВЫБОР КЛАВИШИ + ПЛАВНЫЙ КЛИКЕР)
+-- 2. МАКРОС
 local macroCard = createCard(104, 2)
 
 local macroTitle = Instance.new("TextLabel")
@@ -431,7 +340,7 @@ macroTitle.Font = Enum.Font.GothamBold
 macroTitle.TextSize = 14
 macroTitle.TextXAlignment = Enum.TextXAlignment.Left
 macroTitle.TextColor3 = THEME.TextMain
-macroTitle.Text = "Макрос (Турбо-клик)"
+macroTitle.Text = "Макрос (Автоклик)"
 macroTitle.Parent = macroCard
 
 local keybindBtn = Instance.new("TextButton")
@@ -452,7 +361,6 @@ createToggle(macroCard, UDim2.new(1, -58, 0, 12), false, function(val)
 	state.macroEnabled = val
 	if not val then
 		state.macroHolding = false
-		releaseMouse1()
 	end
 end)
 
@@ -535,13 +443,13 @@ minimizeBtn.MouseButton1Click:Connect(function()
 end)
 
 local miniClickStart = Vector2.zero
-miniSquare.InputBegan:Connect(function(input: InputObject)
+miniSquare.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		miniClickStart = Vector2.new(input.Position.X, input.Position.Y)
 	end
 end)
 
-miniSquare.InputEnded:Connect(function(input: InputObject)
+miniSquare.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		local dist = (Vector2.new(input.Position.X, input.Position.Y) - miniClickStart).Magnitude
 		if dist < 6 then
@@ -557,32 +465,19 @@ end)
 -- ЛОГИКА BLADE BALL: ТРИГГЕР-БОТ + ПОЛНЫЙ РАЗНОС
 -- ============================================================================
 local lastParryTime = 0
-local lastParriedBall: BasePart? = nil
+local lastParriedBall = nil
 
-local function getBallsFolder(): Instance?
-	return Workspace:FindFirstChild("Balls")
-end
-
-local function extractBallPart(item: Instance): BasePart?
-	if item:IsA("BasePart") then
-		return item
-	elseif item:IsA("Model") then
-		return (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) :: BasePart?
-	end
-	return nil
-end
-
-local function findActiveBallForMe(rootPart: BasePart): BasePart?
-	local ballsFolder = getBallsFolder()
+local function findActiveBallForMe(rootPart)
+	local ballsFolder = Workspace:FindFirstChild("Balls")
 	if not ballsFolder then
 		return nil
 	end
 
-	local bestBall: BasePart? = nil
+	local bestBall = nil
 	local bestDist = math.huge
 
 	for _, item in ipairs(ballsFolder:GetChildren()) do
-		local part = extractBallPart(item)
+		local part = item:IsA("BasePart") and item or (item:IsA("Model") and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) or nil)
 		if part then
 			local targetAttr = part:GetAttribute("target") or item:GetAttribute("target")
 			if targetAttr == localPlayer.Name or targetAttr == nil then
@@ -598,7 +493,7 @@ local function findActiveBallForMe(rootPart: BasePart): BasePart?
 	return bestBall
 end
 
-local function getBallSpeed(ball: BasePart): number
+local function getBallSpeed(ball)
 	local v = ball.AssemblyLinearVelocity.Magnitude
 	local speedAttr = ball:GetAttribute("speed") or ball:GetAttribute("Speed")
 	if typeof(speedAttr) == "number" and speedAttr > v then
@@ -614,8 +509,8 @@ local function getBallSpeed(ball: BasePart): number
 	return v
 end
 
-local function findNearestTargetPlayer(myRoot: BasePart): BasePart?
-	local bestRoot: BasePart? = nil
+local function findNearestTargetPlayer(myRoot)
+	local bestRoot = nil
 	local bestDist = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= localPlayer and plr.Character then
@@ -633,34 +528,7 @@ local function findNearestTargetPlayer(myRoot: BasePart): BasePart?
 	return bestRoot
 end
 
-local function fireGuiButtonSignals(btn: Instance)
-	if typeof(getconnections) ~= "function" then
-		return
-	end
-	for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
-		local okSig, sig = pcall(function()
-			return (btn :: any)[sigName]
-		end)
-		if okSig and sig then
-			local okConn, conns = pcall(getconnections, sig)
-			if okConn and type(conns) == "table" then
-				for _, conn in ipairs(conns) do
-					if conn and conn.Enabled ~= false then
-						pcall(function()
-							if typeof(conn.Fire) == "function" then
-								conn:Fire()
-							elseif typeof(conn.Function) == "function" then
-								conn.Function()
-							end
-						end)
-					end
-				end
-			end
-		end
-	end
-end
-
-local function triggerParryAction(character: Model, rootPart: BasePart, ball: BasePart)
+local function triggerParryAction(character, rootPart, ball)
 	if state.fullSmashEnabled then
 		local targetRoot = findNearestTargetPlayer(rootPart)
 		local aimPos = targetRoot and targetRoot.Position or ball.Position
@@ -678,19 +546,13 @@ local function triggerParryAction(character: Model, rootPart: BasePart, ball: Ba
 		end
 	end
 
-	local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
-	local hotbar = pg and pg:FindFirstChild("Hotbar")
-	local blockBtn = hotbar and hotbar:FindFirstChild("Block")
-	if blockBtn then
-		fireGuiButtonSignals(blockBtn)
-	end
-
-	for _, remote in ipairs(cachedParryRemotes) do
-		if remote.Parent then
-			pcall(function()
-				remote:FireServer()
-			end)
-		end
+	-- Точечный поиск только стандартных папок без GetDescendants()
+	local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	local parryButtonPress = remotesFolder and remotesFolder:FindFirstChild("ParryButtonPress")
+	if parryButtonPress and parryButtonPress:IsA("RemoteEvent") then
+		pcall(function()
+			parryButtonPress:FireServer()
+		end)
 	end
 
 	local tool = character:FindFirstChildOfClass("Tool")
@@ -699,10 +561,10 @@ local function triggerParryAction(character: Model, rootPart: BasePart, ball: Ba
 			tool:Activate()
 		end)
 	end
-	singleClick()
+	performClick(0.025)
 end
 
-RunService.Heartbeat:Connect(function(dt: number)
+RunService.Heartbeat:Connect(function(dt)
 	if not state.running or not state.triggerEnabled then
 		return
 	end
@@ -749,9 +611,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 end)
 
 -- ============================================================================
--- ЛОГИКА МАКРОСА (СТАБИЛЬНЫЙ АВТОКЛИК ПО ЗАЖАТИЮ)
+-- ЛОГИКА МАКРОСА
 -- ============================================================================
-UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if state.isListeningKey then
 		if input.UserInputType == Enum.UserInputType.Keyboard then
 			state.macroKey = input.KeyCode
@@ -770,35 +632,30 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	end
 end)
 
-UserInputService.InputEnded:Connect(function(input: InputObject)
+UserInputService.InputEnded:Connect(function(input)
 	if input.KeyCode == state.macroKey then
 		state.macroHolding = false
-		releaseMouse1()
 	end
 end)
 
 local macroAccumulator = 0
-local macroStep = 0.015 -- безопасный интервал без перегрузки ввода (~66 кликов/сек)
-RunService.Heartbeat:Connect(function(dt: number)
+RunService.Heartbeat:Connect(function(dt)
 	if not state.running or not state.macroEnabled or not state.macroHolding then
 		macroAccumulator = 0
-		if mouseDownState and not state.macroHolding then
-			releaseMouse1()
-		end
 		return
 	end
 
 	macroAccumulator += math.min(dt, 0.1)
-	if macroAccumulator >= macroStep then
-		macroAccumulator -= macroStep
-		singleClick()
+	if macroAccumulator >= 0.02 then
+		macroAccumulator = 0
+		performClick(0.015)
 	end
 end)
 
 -- ============================================================================
 -- ЛОГИКА ЭКИПИРОВКИ АКСЕССУАРОВ ПО ID
 -- ============================================================================
-local function attachAccessoryLocal(assetId: number)
+local function attachAccessoryLocal(assetId)
 	if state.isEquipping then
 		return
 	end
@@ -836,30 +693,12 @@ local function attachAccessoryLocal(assetId: number)
 				statusLabel.Text = "Статус: надето -> " .. loaded.Name
 				state.isEquipping = false
 				return
-			elseif loaded:IsA("Folder") or loaded:IsA("Model") then
-				local count = 0
-				for _, child in ipairs(loaded:GetDescendants()) do
-					if child:IsA("Accessory") then
-						pcall(function()
-							humanoid:AddAccessory(child)
-						end)
-						table.insert(state.equippedAccessories, child)
-						count += 1
-					end
-				end
-				loaded:Destroy()
-				if count > 0 then
-					statusLabel.TextColor3 = THEME.Success
-					statusLabel.Text = "Статус: надето аксессуаров: " .. tostring(count)
-					state.isEquipping = false
-					return
-				end
 			end
 			loaded:Destroy()
 		end
 
 		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-		statusLabel.Text = "Статус: не удалось загрузить аксессуар ID " .. tostring(assetId)
+		statusLabel.Text = "Статус: не удалось загрузить ID " .. tostring(assetId)
 		state.isEquipping = false
 	end)
 end
@@ -879,5 +718,4 @@ localPlayer.CharacterAdded:Connect(function()
 	table.clear(state.equippedAccessories)
 	lastParriedBall = nil
 	state.macroHolding = false
-	releaseMouse1()
 end)
