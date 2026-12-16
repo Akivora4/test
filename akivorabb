@@ -255,12 +255,12 @@ trigInfo.Font = Enum.Font.Gotham
 trigInfo.TextSize = 11
 trigInfo.TextXAlignment = Enum.TextXAlignment.Left
 trigInfo.TextColor3 = THEME.TextMuted
-trigInfo.Text = "Ожидание мяча..."
+trigInfo.Text = "Отключено"
 trigInfo.Parent = trigCard
 
 makeToggle(trigCard, UDim2.new(1, -58, 0, 12), function(v)
 	state.triggerEnabled = v
-	trigInfo.Text = v and "Активно: расчёт скорости и TTI" or "Отключено"
+	trigInfo.Text = v and "Активно: ждём наводку на вас" or "Отключено"
 end)
 
 local smashRow = Instance.new("Frame")
@@ -314,7 +314,7 @@ bindBtn.BackgroundColor3 = THEME.BgInput
 bindBtn.Font = Enum.Font.GothamBold
 bindBtn.TextSize = 11
 bindBtn.TextColor3 = THEME.BrightOrange
-bindBtn.Text = "[F]"
+bindBtn.Text = "[" .. state.macroKey.Name .. "]"
 bindBtn.Parent = macroCard
 addCorner(bindBtn, 6)
 
@@ -428,23 +428,47 @@ local lastParryTime = 0
 local parriedForCurrentTarget = false
 local lastTargetName = nil
 
-local function isBallTargetingMe(obj, part)
-	local target = part:GetAttribute("target")
-		or part:GetAttribute("Target")
-		or obj:GetAttribute("target")
-		or obj:GetAttribute("Target")
-
-	if typeof(target) == "string" and target ~= "" then
-		return target == localPlayer.Name, target
+local function resolveTargetName(obj, part)
+	local attrs = {
+		part:GetAttribute("target"),
+		part:GetAttribute("Target"),
+		obj:GetAttribute("target"),
+		obj:GetAttribute("Target"),
+	}
+	for _, val in ipairs(attrs) do
+		if typeof(val) == "string" and val ~= "" then
+			return val
+		elseif typeof(val) == "Instance" and val:IsA("Player") then
+			return val.Name
+		end
 	end
 
-	-- Запасная проверка: красный Highlight, который игра вешает на мяч при наводке на игрока
+	for _, container in ipairs({ part, obj }) do
+		local valObj = container:FindFirstChild("Target") or container:FindFirstChild("target")
+		if valObj then
+			if valObj:IsA("StringValue") and valObj.Value ~= "" then
+				return valObj.Value
+			elseif valObj:IsA("ObjectValue") and valObj.Value then
+				return valObj.Value.Name
+			end
+		end
+	end
+
+	return nil
+end
+
+local function isBallTargetingMe(obj, part)
+	local targetName = resolveTargetName(obj, part)
+	if targetName ~= nil then
+		return targetName == localPlayer.Name, targetName
+	end
+
 	local hl = part:FindFirstChildOfClass("Highlight") or obj:FindFirstChildOfClass("Highlight")
-	if hl and hl.FillColor.R > 0.7 and hl.FillColor.G < 0.35 then
+	if hl and hl.Enabled and hl.FillColor.R > 0.7 and hl.FillColor.G < 0.35 then
 		return true, localPlayer.Name
 	end
 
-	return true, nil
+	return false, nil
 end
 
 local function getTargetBall(hrp)
@@ -529,7 +553,6 @@ local function executeParry(char, hrp, ball)
 	clickOnce(0.015)
 end
 
--- Решение времени до удара: d = v*t + 0.5*a*t^2
 local function solveTimeToImpact(dist, closingSpeed, accel)
 	if closingSpeed <= 0.5 and accel <= 0.5 then
 		return math.huge
@@ -548,6 +571,9 @@ local function solveTimeToImpact(dist, closingSpeed, accel)
 	return t
 end
 
+-- ============================================================================
+-- УПРАВЛЕНИЕ МАКРОСОМ И ВЫБОР КЛАВИШИ
+-- ============================================================================
 UserInputService.InputBegan:Connect(function(input, gp)
 	if state.isListeningKey then
 		if input.UserInputType == Enum.UserInputType.Keyboard then
@@ -590,6 +616,9 @@ RunService.Heartbeat:Connect(function(dt)
 	if not state.triggerEnabled then
 		trackedBall = nil
 		prevBallPos = nil
+		parriedForCurrentTarget = false
+		lastTargetName = nil
+		trigInfo.Text = "Отключено"
 		return
 	end
 
@@ -607,10 +636,10 @@ RunService.Heartbeat:Connect(function(dt)
 		prevBallPos = nil
 		parriedForCurrentTarget = false
 		lastTargetName = nil
+		trigInfo.Text = "Мяч не нацелен на вас"
 		return
 	end
 
-	-- Сбрасываем флаг отбивания, когда мяч заново перенацелился на нас
 	if targetName ~= lastTargetName then
 		lastTargetName = targetName
 		parriedForCurrentTarget = false
@@ -620,11 +649,13 @@ RunService.Heartbeat:Connect(function(dt)
 	local currentPos = ball.Position
 	local toPlayer = hrp.Position - currentPos
 	local rawDist = toPlayer.Magnitude
+	if rawDist < 0.5 then
+		return
+	end
 
-	-- Учитываем радиус хитбокса персонажа + мяча (~4.5 студа)
+	local dirToPlayer = toPlayer / rawDist
 	local effectiveDist = math.max(0.1, rawDist - 4.5)
 
-	-- Вычисляем реальную скорость мяча (по дельте координат + атрибутам + физике)
 	local measuredVel = Vector3.zero
 	if trackedBall == ball and prevBallPos then
 		measuredVel = (currentPos - prevBallPos) / safeDt
@@ -634,40 +665,43 @@ RunService.Heartbeat:Connect(function(dt)
 
 	local physVel = ball.AssemblyLinearVelocity
 	local bestVel = (measuredVel.Magnitude > 1) and measuredVel or physVel
-	local dirToPlayer = (rawDist > 0.001) and (toPlayer / rawDist) or Vector3.zero
 
 	local closingSpeed = bestVel:Dot(dirToPlayer)
 	local attrSpeed = ball:GetAttribute("speed") or ball:GetAttribute("Speed")
-	if typeof(attrSpeed) == "number" and attrSpeed > closingSpeed and closingSpeed > 0 then
-		closingSpeed = math.max(closingSpeed, attrSpeed * 0.92)
+	if typeof(attrSpeed) == "number" and attrSpeed > 1 and closingSpeed > 2 then
+		closingSpeed = math.max(closingSpeed, attrSpeed * 0.9)
 	end
 
-	-- Ускорение сближения между кадрами
-	local accel = math.clamp((closingSpeed - prevClosingSpeed) / safeDt, -50, 450)
-	prevClosingSpeed = closingSpeed
-
-	-- Если мяч улетает от нас и не вплотную, не жмём
-	if closingSpeed <= 1.5 and effectiveDist > 8 then
-		parriedForCurrentTarget = false
+	if closingSpeed <= 3 then
+		trigInfo.Text = string.format("Цель: ВЫ | Ожидание полёта (D: %.1f)", effectiveDist)
 		return
 	end
+
+	local totalSpeed = bestVel.Magnitude
+	if totalSpeed > 1 then
+		local alignment = closingSpeed / totalSpeed
+		if alignment < 0.25 then
+			trigInfo.Text = string.format("Мяч летит мимо (D: %.1f)", effectiveDist)
+			return
+		end
+	end
+
+	local accel = math.clamp((closingSpeed - prevClosingSpeed) / safeDt, -50, 450)
+	prevClosingSpeed = closingSpeed
 
 	local ping = 0
 	pcall(function()
 		ping = localPlayer:GetNetworkPing()
 	end)
 
-	local tti = solveTimeToImpact(effectiveDist, math.max(closingSpeed, 1), accel)
-
-	-- Окно срабатывания: пол-пинга на доставку пакета + 1.5 кадра + базовый запас 0.24 сек
+	local tti = solveTimeToImpact(effectiveDist, closingSpeed, accel)
 	local reactionWindow = (ping * 0.55) + (safeDt * 1.5) + (state.fullSmashEnabled and 0.30 or 0.24)
 
-	-- Вблизи при быстрой перестрелке (клэш) сокращаем кулдаун
 	local isClash = effectiveDist < 14 and closingSpeed > 55
 	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.14)
 	local now = os.clock()
 
-	trigInfo.Text = string.format("V: %.0f | D: %.1f | TTI: %.2fc", closingSpeed, effectiveDist, math.min(tti, 9.99))
+	trigInfo.Text = string.format("ЛЕТИТ В ВАС | V: %.0f | TTI: %.2fc", closingSpeed, math.min(tti, 9.99))
 
 	if tti <= reactionWindow and (now - lastParryTime) >= cooldown then
 		if (not parriedForCurrentTarget) or isClash or state.fullSmashEnabled then
@@ -678,6 +712,9 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
+-- ============================================================================
+-- ВИЗУАЛЬНАЯ ЭКИПИРОВКА АКСЕССУАРОВ ПО ID
+-- ============================================================================
 wearBtn.MouseButton1Click:Connect(function()
 	if state.isEquipping then
 		return
