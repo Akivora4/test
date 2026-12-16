@@ -270,7 +270,7 @@ trigInfo.Parent = trigCard
 
 makeToggle(trigCard, UDim2.new(1, -58, 0, 12), function(v)
 	state.triggerEnabled = v
-	trigInfo.Text = v and "Активно: только на цель и по курсу" or "Отключено"
+	trigInfo.Text = v and "Активно: стабильно при беге и прыжке" or "Отключено"
 end)
 
 local smashRow = Instance.new("Frame")
@@ -429,7 +429,7 @@ miniSquare.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================================
--- ТОЧНЫЙ ТРИГГЕР-БОТ: ТОЛЬКО ПО ЦЕЛИ И КУРСУ (БЕЗ СРАБАТЫВАНИЯ МИМО)
+-- ТОЧНЫЙ ТРИГГЕР-БОТ: УСТОЙЧИВ К БЕГУ, ПРЫЖКАМ И ЗАКРУТКЕ МЯЧА
 -- ============================================================================
 local trackedBall = nil
 local prevBallPos = nil
@@ -647,6 +647,7 @@ RunService.Heartbeat:Connect(function(dt)
 
 	local char = localPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not char or not hrp or not hrp:IsA("BasePart") then
 		trackedBall = nil
 		prevBallPos = nil
@@ -697,42 +698,54 @@ RunService.Heartbeat:Connect(function(dt)
 		return
 	end
 
-	local moveDir = vel / math.max(vel.Magnitude, 0.001)
 	local dirToPlayer = toPlayer / rawDist
+	local myVel = hrp.AssemblyLinearVelocity
+	local isMovingOrAir = (myVel.Magnitude > 2) or (hum and hum.FloorMaterial == Enum.Material.Air)
 
-	-- Проверка, летит ли мяч в твою сторону и не проходит ли мимо
+	-- Относительная скорость сближения с учётом твоего бега и прыжка
+	local relVel = vel - myVel
+	local closingSpeed = relVel:Dot(dirToPlayer)
+	if typeof(attrSpeed) == "number" and attrSpeed > 2 and closingSpeed > 1.5 then
+		closingSpeed = math.max(closingSpeed, attrSpeed * 0.85)
+	end
+
+	-- Горизонтальный и полный коридор с запасом на дугу мяча и твоё движение
+	local moveDir = vel / math.max(vel.Magnitude, 0.001)
 	local projAlongDir = toPlayer:Dot(moveDir)
 	local perpDist = (toPlayer - (moveDir * projAlongDir)).Magnitude
-	local maxMissRadius = state.fullSmashEnabled and 9.5 or 6.5
+	local maxMissRadius = state.fullSmashEnabled and 14.0 or (isMovingOrAir and 10.5 or 8.5)
 
-	if projAlongDir <= 0.5 or perpDist > maxMissRadius then
-		trigInfo.Text = string.format("Мимо (отклон: %.1f)", perpDist)
-		return
+	local closeCurveBypass = (rawDist <= 15.5) and (closingSpeed > 1.5)
+	if not closeCurveBypass then
+		if projAlongDir <= -2 or perpDist > maxMissRadius then
+			trigInfo.Text = string.format("Мимо (отклон: %.1f)", perpDist)
+			return
+		end
+		if closingSpeed <= 1.5 then
+			trigInfo.Text = string.format("Не на вас (V: %.0f)", closingSpeed)
+			return
+		end
 	end
 
-	local closingSpeed = vel:Dot(dirToPlayer)
-	if closingSpeed <= 4 then
-		trigInfo.Text = string.format("Не на вас (V: %.0f)", closingSpeed)
-		return
-	end
-
-	local effectiveDist = math.max(0.1, projAlongDir - 4.5)
-	local accel = math.clamp((closingSpeed - prevClosingSpeed) / safeDt, -50, 450)
-	prevClosingSpeed = closingSpeed
+	local effectiveDist = math.max(0.1, rawDist - 4.8)
+	local effClosing = math.max(closingSpeed, 4)
+	local accel = math.clamp((effClosing - prevClosingSpeed) / safeDt, -60, 450)
+	prevClosingSpeed = effClosing
 
 	local pingSec = getPingSeconds()
-	local tti = solveTimeToImpact(effectiveDist, closingSpeed, accel)
+	local tti = solveTimeToImpact(effectiveDist, effClosing, accel)
 
-	local speedLead = math.clamp(speed * 0.0010, 0, 0.14)
-	local reactionWindow = (pingSec * 0.60) + (safeDt * 1.5) + speedLead + (state.fullSmashEnabled and 0.28 or 0.22)
+	local speedLead = math.clamp(speed * 0.0011, 0, 0.15)
+	local moveBonus = isMovingOrAir and 0.04 or 0
+	local reactionWindow = (pingSec * 0.62) + (safeDt * 1.6) + speedLead + moveBonus + (state.fullSmashEnabled and 0.28 or 0.22)
 
-	local isClash = effectiveDist < 14 and closingSpeed > 55
-	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.14)
+	local isClash = effectiveDist < 15 and effClosing > 50
+	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.13)
 	local now = os.clock()
 
-	trigInfo.Text = string.format("В ВАС | V:%.0f | ⊥:%.1f | TTI:%.2fs", closingSpeed, perpDist, math.min(tti, 9.99))
+	trigInfo.Text = string.format("В ВАС | V:%.0f | ⊥:%.1f | TTI:%.2fs", effClosing, perpDist, math.min(tti, 9.99))
 
-	if tti <= reactionWindow and (now - lastParryTime) >= cooldown then
+	if (tti <= reactionWindow or closeCurveBypass and tti <= reactionWindow + 0.08) and (now - lastParryTime) >= cooldown then
 		if (not parriedForCurrentTarget) or isClash or state.fullSmashEnabled then
 			lastParryTime = now
 			parriedForCurrentTarget = true
