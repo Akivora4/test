@@ -1,4 +1,4 @@
--- Blade Ball by: Akivora (Xeno Compatible + Key System + Full Hub)
+-- Blade Ball by: Akivora (Xeno Compatible + Fixed Key System)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -1218,8 +1218,7 @@ local function addToggleCard(page, titleText, descText, initial, callback)
 	knob.BorderSizePixel = 0
 	knob.Parent = pillBtn
 
-	local knobCorner = Instance.new("UICradient")
-	knobCorner = Instance.new("UICorner")
+	local knobCorner = Instance.new("UICorner")
 	knobCorner.CornerRadius = UDim.new(1, 0)
 	knobCorner.Parent = knob
 
@@ -1459,19 +1458,20 @@ for key, label in pairs(soundNames) do
 	end)
 end
 
--- Проверка ключа доступа
+-- Исправленная проверка ключа доступа
 local function verifyKey(enteredKey)
 	local cleaned = tostring(enteredKey or ""):gsub("^%s*(.-)%s*$", "%1")
 	if cleaned == REQUIRED_KEY then
 		isAuthenticated = true
 		KeyStatus.Text = "Status: Key Accepted"
 		KeyStatus.TextColor3 = Color3.fromRGB(80, 235, 120)
-		task.wait(0.2)
+
 		KeyFrame.Visible = false
-		MainFrame.Visible = true
 		RestoreSquare.Visible = false
-		refreshAccessories()
-		applyFPSOptimizations()
+		MainFrame.Visible = true
+
+		pcall(refreshAccessories)
+		pcall(applyFPSOptimizations)
 	else
 		isAuthenticated = false
 		KeyStatus.Text = "Status: Invalid Key"
