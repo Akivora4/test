@@ -1,4 +1,4 @@
--- Blade Ball by: Akivora (Xeno Compatible + Fixed Key System)
+-- Blade Ball by: Akivora (Xeno Compatible + Fixed Combat, Drag & Accessory ID)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -20,15 +20,15 @@ local Config = {
 	MenuToggleKey = Enum.KeyCode.RightShift,
 
 	AutoParry = false,
-	ParryBaseRadius = 16.5,
-	ParrySpeedMultiplier = 0.42,
+	ParryBaseRadius = 18.5,
+	ParrySpeedMultiplier = 0.48,
 
 	SpamParry = false,
-	SpamRadius = 15,
-	SpamSpeedThreshold = 55,
+	SpamRadius = 17,
+	SpamSpeedThreshold = 35,
 
 	TriggerBot = false,
-	TriggerRadius = 18,
+	TriggerRadius = 22,
 
 	MacroEnabled = false,
 	MacroKey = Enum.KeyCode.E,
@@ -128,7 +128,7 @@ end
 
 local function getHRP()
 	local char = getCharacter()
-	return char and char:FindFirstChild("HumanoidRootPart")
+	return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
 end
 
 local function getHumanoid()
@@ -139,32 +139,44 @@ end
 local cachedBall = nil
 local lastBallScan = 0
 
+local function isCandidateBallPart(part)
+	if not part or not part:IsA("BasePart") then return false end
+	local nameLower = part.Name:lower()
+	if part:GetAttribute("realBall") == true or part:GetAttribute("ball") == true then
+		return true
+	end
+	if nameLower == "ball" or nameLower:find("ball") then
+		return true
+	end
+	if part.Parent and (part.Parent.Name:lower():find("ball") or part.Parent.Name:lower() == "balls") then
+		return true
+	end
+	return false
+end
+
 local function findBall()
 	if cachedBall and cachedBall.Parent and cachedBall:IsDescendantOf(Workspace) then
 		return cachedBall
 	end
 
 	local now = os.clock()
-	if now - lastBallScan < 0.15 then
+	if now - lastBallScan < 0.08 then
 		return nil
 	end
 	lastBallScan = now
 
 	local ballsFolder = Workspace:FindFirstChild("Balls")
 	if ballsFolder then
-		for _, obj in ipairs(ballsFolder:GetChildren()) do
+		for _, obj in ipairs(ballsFolder:GetDescendants()) do
 			if obj:IsA("BasePart") then
 				cachedBall = obj
 				return obj
-			elseif obj:IsA("Model") and obj.PrimaryPart then
-				cachedBall = obj.PrimaryPart
-				return obj.PrimaryPart
 			end
 		end
 	end
 
 	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("BasePart") and (obj.Name:lower():find("ball") or obj:GetAttribute("realBall") == true) then
+		if isCandidateBallPart(obj) then
 			cachedBall = obj
 			return obj
 		end
@@ -178,10 +190,13 @@ local function isBallAimedAtLocalPlayer(ball, hrp)
 
 	local char = hrp.Parent
 	local vel = ball.AssemblyLinearVelocity
+	if vel.Magnitude < 1 then
+		vel = ball.Velocity
+	end
+
 	local toPlayer = hrp.Position - ball.Position
 	local dist = toPlayer.Magnitude
-
-	if vel.Magnitude < 5 or dist < 0.01 then
+	if dist < 0.01 then
 		return false
 	end
 
@@ -206,7 +221,7 @@ local function isBallAimedAtLocalPlayer(ball, hrp)
 
 		for attrName, attrVal in pairs(container:GetAttributes()) do
 			local lowerName = tostring(attrName):lower()
-			if lowerName:find("target") or lowerName:find("aim") or lowerName:find("player") then
+			if lowerName:find("target") or lowerName:find("aim") or lowerName:find("player") or lowerName:find("highlight") then
 				if attrVal == LocalPlayer.Name or (char and attrVal == char.Name) or attrVal == LocalPlayer.UserId then
 					return true
 				end
@@ -214,11 +229,15 @@ local function isBallAimedAtLocalPlayer(ball, hrp)
 		end
 	end
 
+	if vel.Magnitude < 3 then
+		return false
+	end
+
 	local dirToPlayer = toPlayer.Unit
 	local aimDot = vel.Unit:Dot(dirToPlayer)
-	local nextDist = (hrp.Position - (ball.Position + vel * 0.03)).Magnitude
+	local nextDist = (hrp.Position - (ball.Position + vel * 0.04)).Magnitude
 
-	return aimDot > 0.85 and nextDist < dist
+	return aimDot > 0.65 and nextDist < dist
 end
 
 local function hasAnyActiveCombatOrESP()
@@ -250,21 +269,31 @@ local lastParryTime = 0
 local lastSpamTime = 0
 
 local function performClick()
+	local clicked = false
+	if type(mouse1click) == "function" then
+		clicked = pcall(mouse1click)
+	end
+	if not clicked and type(mouse1press) == "function" and type(mouse1release) == "function" then
+		pcall(function()
+			mouse1press()
+			task.wait(0.01)
+			mouse1release()
+		end)
+		clicked = true
+	end
 	if VirtualInputManager then
 		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+			local vp = Camera and Camera.ViewportSize or Vector2.new(800, 600)
+			VirtualInputManager:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, true, game, 1)
+			VirtualInputManager:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, false, game, 1)
 		end)
-	end
-	if type(mouse1click) == "function" then
-		pcall(mouse1click)
 	end
 end
 
 local function triggerParry()
 	if not isAuthenticated then return end
 	local now = os.clock()
-	if now - lastParryTime < 0.085 then return end
+	if now - lastParryTime < 0.075 then return end
 	lastParryTime = now
 	performClick()
 	playCustomSound(Config.SelectedSound)
@@ -273,7 +302,7 @@ end
 local function triggerSpamParry()
 	if not isAuthenticated then return end
 	local now = os.clock()
-	if now - lastSpamTime < 0.022 then return end
+	if now - lastSpamTime < 0.025 then return end
 	lastSpamTime = now
 	performClick()
 end
@@ -456,46 +485,104 @@ local function refreshAccessories()
 	end
 end
 
--- Клиентская примерка аксессуара Roblox по Asset ID (видит только локальный игрок)
+-- Клиентская примерка аксессуара Roblox по Asset ID (с поддержкой fallback через GetObjects и сваркой к голове)
 local function equipClientAccessoryById(assetId)
 	if not isAuthenticated then
 		return false, "KEY REQUIRED"
 	end
 
-	local numId = tonumber(assetId)
+	local cleanId = tostring(assetId or ""):match("%d+")
+	local numId = tonumber(cleanId)
 	if not numId then
 		return false, "INVALID ID"
 	end
 
 	local char = getCharacter()
 	local hum = getHumanoid()
+	local head = char and (char:FindFirstChild("Head") or getHRP())
 	if not char or not hum then
 		return false, "NO CHARACTER"
 	end
 
-	local ok, model = pcall(function()
+	local loadedObjects = {}
+	local okLocal, localModel = pcall(function()
 		return InsertService:LoadLocalAsset("rbxassetid://" .. tostring(numId))
 	end)
-
-	if not ok or not model then
-		return false, "LOAD FAILED"
+	if okLocal and localModel then
+		table.insert(loadedObjects, localModel)
 	end
 
-	local function attachSingle(acc)
-		if acc:IsA("Accessory") then
-			table.insert(equippedClientAccessories, acc)
-			pcall(function()
-				hum:AddAccessory(acc)
-			end)
-		elseif acc:IsA("Model") or acc:IsA("Folder") then
-			for _, child in ipairs(acc:GetChildren()) do
-				attachSingle(child)
+	if #loadedObjects == 0 and type(game.GetObjects) == "function" then
+		local okObjs, objs = pcall(function()
+			return game:GetObjects("rbxassetid://" .. tostring(numId))
+		end)
+		if okObjs and type(objs) == "table" then
+			for _, o in ipairs(objs) do
+				table.insert(loadedObjects, o)
 			end
 		end
 	end
 
-	attachSingle(model)
-	return true, "EQUIPPED #" .. tostring(numId)
+	if #loadedObjects == 0 then
+		return false, "LOAD FAILED"
+	end
+
+	local attachedCount = 0
+
+	local function weldPartToHead(part)
+		if not head then return end
+		local clonePart = part:Clone()
+		clonePart.Anchored = false
+		clonePart.CanCollide = false
+		clonePart.Massless = true
+		clonePart.Parent = visualFolder
+
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = head
+		weld.Part1 = clonePart
+		weld.Parent = clonePart
+		clonePart.CFrame = head.CFrame * CFrame.new(0, 0.65, 0)
+
+		table.insert(equippedClientAccessories, clonePart)
+		attachedCount = attachedCount + 1
+	end
+
+	local function attachNode(node)
+		if node:IsA("Accessory") then
+			local cloneAcc = node:Clone()
+			table.insert(equippedClientAccessories, cloneAcc)
+			local added = pcall(function()
+				hum:AddAccessory(cloneAcc)
+			end)
+			if added and cloneAcc.Parent == char then
+				attachedCount = attachedCount + 1
+			else
+				local handle = cloneAcc:FindFirstChild("Handle")
+				if handle and handle:IsA("BasePart") then
+					weldPartToHead(handle)
+				end
+				cloneAcc:Destroy()
+			end
+		elseif node:IsA("BasePart") and node.Name == "Handle" then
+			weldPartToHead(node)
+		else
+			for _, child in ipairs(node:GetChildren()) do
+				attachNode(child)
+			end
+		end
+	end
+
+	for _, obj in ipairs(loadedObjects) do
+		attachNode(obj)
+		pcall(function()
+			obj:Destroy()
+		end)
+	end
+
+	if attachedCount > 0 then
+		return true, "EQUIPPED #" .. tostring(numId)
+	end
+	return false, "NO ACCESSORY"
 end
 
 -- Ball ESP (подсветка мяча + скорость/дистанция)
@@ -855,30 +942,54 @@ RestoreStroke.Thickness = 2
 RestoreStroke.Parent = RestoreSquare
 
 local function makeDraggable(frame)
-	local dragging, dragStart, startPos = false, nil, nil
+	frame.Active = true
+	pcall(function()
+		frame.Draggable = true
+	end)
+
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
+	local movedDistance = 0
+
 	frame.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
+			movedDistance = 0
 			dragStart = input.Position
 			startPos = frame.Position
 		end
 	end)
+
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			movedDistance = math.max(movedDistance, delta.Magnitude)
+			if movedDistance > 3 then
+				frame.Position = UDim2.new(
+					startPos.X.Scale,
+					startPos.X.Offset + delta.X,
+					startPos.Y.Scale,
+					startPos.Y.Offset + delta.Y
+				)
+			end
 		end
 	end)
+
 	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
 	end)
+
+	return function()
+		return movedDistance > 5
+	end
 end
 
 makeDraggable(KeyFrame)
 makeDraggable(MainFrame)
-makeDraggable(RestoreSquare)
+local wasRestoreDragged = makeDraggable(RestoreSquare)
 
 -- Верхняя панель
 local TopBar = Instance.new("Frame")
@@ -979,7 +1090,9 @@ CloseBtn.MouseButton1Click:Connect(function()
 end)
 
 RestoreSquare.MouseButton1Click:Connect(function()
-	setMenuMinimized(false)
+	if not wasRestoreDragged() then
+		setMenuMinimized(false)
+	end
 end)
 
 local isBindingMenuKey = false
@@ -1458,7 +1571,7 @@ for key, label in pairs(soundNames) do
 	end)
 end
 
--- Исправленная проверка ключа доступа
+-- Проверка ключа доступа
 local function verifyKey(enteredKey)
 	local cleaned = tostring(enteredKey or ""):gsub("^%s*(.-)%s*$", "%1")
 	if cleaned == REQUIRED_KEY then
@@ -1543,8 +1656,12 @@ RunService.RenderStepped:Connect(function(dt)
 	local dynamicRadius = Config.ParryBaseRadius
 
 	if ball then
-		local speed = ball.AssemblyLinearVelocity.Magnitude
-		dynamicRadius = math.clamp(Config.ParryBaseRadius + speed * Config.ParrySpeedMultiplier, Config.ParryBaseRadius, 55)
+		local vel = ball.AssemblyLinearVelocity
+		if vel.Magnitude < 1 then
+			vel = ball.Velocity
+		end
+		local speed = vel.Magnitude
+		dynamicRadius = math.clamp(Config.ParryBaseRadius + speed * Config.ParrySpeedMultiplier, Config.ParryBaseRadius, 65)
 
 		local toPlayer = hrp.Position - ball.Position
 		local dist = toPlayer.Magnitude
@@ -1571,7 +1688,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if Config.TriggerBot and dist <= Config.TriggerRadius then
 			local lookDir = Camera.CFrame.LookVector
 			local aimDot = lookDir:Dot((ball.Position - Camera.CFrame.Position).Unit)
-			if aimDot > 0.94 then
+			if aimDot > 0.85 then
 				triggerParry()
 			end
 		end
