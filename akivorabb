@@ -1,1711 +1,819 @@
--- Blade Ball by: Akivora (Xeno Compatible + Fixed Combat, Drag & Accessory ID)
+--!strict
+-- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local Lighting = game:GetService("Lighting")
-local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local InsertService = game:GetService("InsertService")
-local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
-local LocalPlayer = Players.LocalPlayer
-local Camera = Workspace.CurrentCamera
+local localPlayer = Players.LocalPlayer
 
--- Ключ доступа
-local REQUIRED_KEY = "AkivoraSoft"
-local isAuthenticated = false
-
--- Конфигурация и состояние
-local Config = {
-	MenuToggleKey = Enum.KeyCode.RightShift,
-
-	AutoParry = false,
-	ParryBaseRadius = 18.5,
-	ParrySpeedMultiplier = 0.48,
-
-	SpamParry = false,
-	SpamRadius = 17,
-	SpamSpeedThreshold = 35,
-
-	TriggerBot = false,
-	TriggerRadius = 22,
-
-	MacroEnabled = false,
-	MacroKey = Enum.KeyCode.E,
-	MacroHolding = false,
-	MacroCPS = 200,
-
-	BallESP = false,
-	PlayerESP = false,
-
-	NeonTrails = false,
-	TrailStyle = "NeonOrange", -- NeonOrange, Hearts, Flame
-	SenseiHat = false,
-	DemonHorns = false,
-	GoldenHalo = false,
-
-	FOV = 70,
-	SkyPreset = "Default", -- Default, TokyoGhoul, AngelNextDoor, Dollars, BlackSky, BloodRed
-
-	ShowParryCircle = true,
-	ParryCircleColor = Color3.fromRGB(255, 115, 0),
-
-	PotatoGraphics = false,
-	RemoveEffects = false,
-
-	SoundEnabled = false,
-	SelectedSound = "SwordParry" -- SwordParry, Quack, Mellstroy1, Mellstroy2, Mellstroy3
-}
-
--- ID звуков (подставьте при необходимости свои актуальные ID)
-local SoundIds = {
-	SwordParry = "rbxassetid://12222216",
-	Quack = "rbxassetid://9120286362",
-	Mellstroy1 = "rbxassetid://9114221580",
-	Mellstroy2 = "rbxassetid://9114222844",
-	Mellstroy3 = "rbxassetid://9114224102"
-}
-
--- Пресеты неба
-local SkyPresets = {
-	Default = nil,
-	TokyoGhoul = {
-		SkyboxFt = "rbxassetid://159454299",
-		SkyboxBk = "rbxassetid://159454299",
-		SkyboxDn = "rbxassetid://159454299",
-		SkyboxUp = "rbxassetid://159454299",
-		SkyboxLf = "rbxassetid://159454299",
-		SkyboxRt = "rbxassetid://159454299",
-		Tint = Color3.fromRGB(185, 45, 70),
-		Ambient = Color3.fromRGB(90, 20, 35)
-	},
-	AngelNextDoor = {
-		SkyboxFt = "rbxassetid://149397692",
-		SkyboxBk = "rbxassetid://149397692",
-		SkyboxDn = "rbxassetid://149397692",
-		SkyboxUp = "rbxassetid://149397692",
-		SkyboxLf = "rbxassetid://149397692",
-		SkyboxRt = "rbxassetid://149397692",
-		Tint = Color3.fromRGB(255, 225, 240),
-		Ambient = Color3.fromRGB(140, 120, 145)
-	},
-	Dollars = {
-		SkyboxFt = "rbxassetid://12064107",
-		SkyboxBk = "rbxassetid://12064107",
-		SkyboxDn = "rbxassetid://12064107",
-		SkyboxUp = "rbxassetid://12064107",
-		SkyboxLf = "rbxassetid://12064107",
-		SkyboxRt = "rbxassetid://12064107",
-		Tint = Color3.fromRGB(130, 255, 150),
-		Ambient = Color3.fromRGB(45, 110, 60)
-	},
-	BlackSky = {
-		SkyboxFt = "rbxassetid://144933338",
-		SkyboxBk = "rbxassetid://144933338",
-		SkyboxDn = "rbxassetid://144933338",
-		SkyboxUp = "rbxassetid://144933338",
-		SkyboxLf = "rbxassetid://144933338",
-		SkyboxRt = "rbxassetid://144933338",
-		Tint = Color3.fromRGB(255, 120, 0),
-		Ambient = Color3.fromRGB(15, 15, 18)
-	},
-	BloodRed = {
-		SkyboxFt = "rbxassetid://401664839",
-		SkyboxBk = "rbxassetid://401664839",
-		SkyboxDn = "rbxassetid://401664839",
-		SkyboxUp = "rbxassetid://401664839",
-		SkyboxLf = "rbxassetid://401664839",
-		SkyboxRt = "rbxassetid://401664839",
-		Tint = Color3.fromRGB(255, 35, 35),
-		Ambient = Color3.fromRGB(120, 15, 15)
-	}
-}
-
--- Вспомогательные функции персонажа и мяча
-local function getCharacter()
-	return LocalPlayer.Character
-end
-
-local function getHRP()
-	local char = getCharacter()
-	return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
-end
-
-local function getHumanoid()
-	local char = getCharacter()
-	return char and char:FindFirstChildOfClass("Humanoid")
-end
-
-local cachedBall = nil
-local lastBallScan = 0
-
-local function isCandidateBallPart(part)
-	if not part or not part:IsA("BasePart") then return false end
-	local nameLower = part.Name:lower()
-	if part:GetAttribute("realBall") == true or part:GetAttribute("ball") == true then
-		return true
-	end
-	if nameLower == "ball" or nameLower:find("ball") then
-		return true
-	end
-	if part.Parent and (part.Parent.Name:lower():find("ball") or part.Parent.Name:lower() == "balls") then
-		return true
-	end
-	return false
-end
-
-local function findBall()
-	if cachedBall and cachedBall.Parent and cachedBall:IsDescendantOf(Workspace) then
-		return cachedBall
-	end
-
-	local now = os.clock()
-	if now - lastBallScan < 0.08 then
-		return nil
-	end
-	lastBallScan = now
-
-	local ballsFolder = Workspace:FindFirstChild("Balls")
-	if ballsFolder then
-		for _, obj in ipairs(ballsFolder:GetDescendants()) do
-			if obj:IsA("BasePart") then
-				cachedBall = obj
-				return obj
-			end
-		end
-	end
-
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if isCandidateBallPart(obj) then
-			cachedBall = obj
-			return obj
-		end
-	end
-
-	return nil
-end
-
-local function isBallAimedAtLocalPlayer(ball, hrp)
-	if not ball or not hrp then return false end
-
-	local char = hrp.Parent
-	local vel = ball.AssemblyLinearVelocity
-	if vel.Magnitude < 1 then
-		vel = ball.Velocity
-	end
-
-	local toPlayer = hrp.Position - ball.Position
-	local dist = toPlayer.Magnitude
-	if dist < 0.01 then
-		return false
-	end
-
-	local containers = { ball }
-	if ball.Parent then
-		table.insert(containers, ball.Parent)
-	end
-
-	for _, container in ipairs(containers) do
-		local hl = container:FindFirstChildOfClass("Highlight")
-		if hl and hl.Enabled and hl.Adornee == char then
-			return true
-		end
-
-		for _, child in ipairs(container:GetChildren()) do
-			if child:IsA("ObjectValue") and child.Value then
-				if child.Value == char or child.Value == hrp or child.Value == LocalPlayer then
-					return true
-				end
-			end
-		end
-
-		for attrName, attrVal in pairs(container:GetAttributes()) do
-			local lowerName = tostring(attrName):lower()
-			if lowerName:find("target") or lowerName:find("aim") or lowerName:find("player") or lowerName:find("highlight") then
-				if attrVal == LocalPlayer.Name or (char and attrVal == char.Name) or attrVal == LocalPlayer.UserId then
-					return true
-				end
-			end
-		end
-	end
-
-	if vel.Magnitude < 3 then
-		return false
-	end
-
-	local dirToPlayer = toPlayer.Unit
-	local aimDot = vel.Unit:Dot(dirToPlayer)
-	local nextDist = (hrp.Position - (ball.Position + vel * 0.04)).Magnitude
-
-	return aimDot > 0.65 and nextDist < dist
-end
-
-local function hasAnyActiveCombatOrESP()
-	return Config.AutoParry
-		or Config.SpamParry
-		or Config.TriggerBot
-		or Config.BallESP
-		or Config.PlayerESP
-		or Config.ShowParryCircle
-end
-
--- Звуковой модуль
-local SoundEffect = Instance.new("Sound")
-SoundEffect.Name = "AkivoraHubSound"
-SoundEffect.Volume = 0.85
-SoundEffect.Parent = Workspace
-
-local function playCustomSound(key)
-	if not isAuthenticated or not Config.SoundEnabled then return end
-	local id = SoundIds[key]
-	if not id then return end
-	SoundEffect.SoundId = id
-	SoundEffect.TimePosition = 0
-	SoundEffect:Play()
-end
-
--- Выполнение клика / парирования
-local lastParryTime = 0
-local lastSpamTime = 0
-
-local function performClick()
-	local clicked = false
-	if type(mouse1click) == "function" then
-		clicked = pcall(mouse1click)
-	end
-	if not clicked and type(mouse1press) == "function" and type(mouse1release) == "function" then
-		pcall(function()
-			mouse1press()
-			task.wait(0.01)
-			mouse1release()
-		end)
-		clicked = true
-	end
-	if VirtualInputManager then
-		pcall(function()
-			local vp = Camera and Camera.ViewportSize or Vector2.new(800, 600)
-			VirtualInputManager:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, true, game, 1)
-			VirtualInputManager:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, false, game, 1)
-		end)
-	end
-end
-
-local function triggerParry()
-	if not isAuthenticated then return end
-	local now = os.clock()
-	if now - lastParryTime < 0.075 then return end
-	lastParryTime = now
-	performClick()
-	playCustomSound(Config.SelectedSound)
-end
-
-local function triggerSpamParry()
-	if not isAuthenticated then return end
-	local now = os.clock()
-	if now - lastSpamTime < 0.025 then return end
-	lastSpamTime = now
-	performClick()
-end
-
--- Круг радиуса отбивания под игроком
-local parryCirclePart = Instance.new("Part")
-parryCirclePart.Name = "ParryRadiusDisc"
-parryCirclePart.Shape = Enum.PartType.Cylinder
-parryCirclePart.Material = Enum.Material.Neon
-parryCirclePart.Color = Config.ParryCircleColor
-parryCirclePart.Transparency = 1
-parryCirclePart.Anchored = true
-parryCirclePart.CanCollide = false
-parryCirclePart.CastShadow = false
-parryCirclePart.Size = Vector3.new(0.15, Config.ParryBaseRadius * 2, Config.ParryBaseRadius * 2)
-parryCirclePart.Parent = Workspace
-
--- Визуалы: трейлы, кастомные 3D-аксессуары и отслеживание надетых по ID аксессуаров
-local visualFolder = Instance.new("Folder")
-visualFolder.Name = "AkivoraVisualsFolder"
-visualFolder.Parent = Workspace
-
-local equippedClientAccessories = {}
-
-local function clearVisuals()
-	for _, child in ipairs(visualFolder:GetChildren()) do
-		child:Destroy()
-	end
-end
-
-local function clearAllAccessories()
-	clearVisuals()
-	for i = #equippedClientAccessories, 1, -1 do
-		local acc = equippedClientAccessories[i]
-		if acc and acc.Parent then
-			pcall(function()
-				acc:Destroy()
-			end)
-		end
-		table.remove(equippedClientAccessories, i)
-	end
-end
-
-local function createNeonAccessory(name, color, material, size, offsetCFrame, isRing)
-	if not isAuthenticated then return end
-	local hrp = getHRP()
-	if not hrp then return end
-
-	local part = Instance.new("Part")
-	part.Name = name
-	part.Color = color
-	part.Material = material
-	part.CanCollide = false
-	part.Massless = true
-	part.Anchored = false
-	part.Size = size
-	part.Parent = visualFolder
-
-	if isRing then
-		local mesh = Instance.new("SpecialMesh")
-		mesh.MeshType = Enum.MeshType.FileMesh
-		mesh.MeshId = "rbxassetid://3270017"
-		mesh.Scale = Vector3.new(size.X, size.Y, size.Z)
-		mesh.Parent = part
-	end
-
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = hrp
-	weld.Part1 = part
-	weld.Parent = part
-
-	part.CFrame = hrp.CFrame * offsetCFrame
-end
-
-local function applyTrails()
-	local hrp = getHRP()
-	if not hrp then return end
-
-	for _, old in ipairs(hrp:GetChildren()) do
-		if old.Name:find("Akivora") then
-			old:Destroy()
-		end
-	end
-
-	if not isAuthenticated or not Config.NeonTrails then return end
-
-	local a0 = Instance.new("Attachment")
-	a0.Name = "AkivoraAtt0"
-	a0.Position = Vector3.new(0, 1, 0)
-	a0.Parent = hrp
-
-	local a1 = Instance.new("Attachment")
-	a1.Name = "AkivoraAtt1"
-	a1.Position = Vector3.new(0, -1, 0)
-	a1.Parent = hrp
-
-	local trail = Instance.new("Trail")
-	trail.Name = "AkivoraTrail"
-	trail.Attachment0 = a0
-	trail.Attachment1 = a1
-	trail.Lifetime = 0.45
-	trail.MinLength = 0.05
-	trail.LightEmission = 1
-
-	if Config.TrailStyle == "NeonOrange" then
-		trail.Color = ColorSequence.new(Color3.fromRGB(255, 115, 0), Color3.fromRGB(255, 55, 0))
-	elseif Config.TrailStyle == "Hearts" then
-		trail.Color = ColorSequence.new(Color3.fromRGB(255, 65, 145), Color3.fromRGB(255, 130, 190))
-	elseif Config.TrailStyle == "Flame" then
-		trail.Color = ColorSequence.new(Color3.fromRGB(255, 200, 30), Color3.fromRGB(255, 50, 0))
-	end
-
-	trail.Parent = hrp
-
-	if Config.TrailStyle == "Hearts" or Config.TrailStyle == "Flame" then
-		local emitter = Instance.new("ParticleEmitter")
-		emitter.Name = "AkivoraEmitter"
-		emitter.Rate = 18
-		emitter.Lifetime = NumberRange.new(0.4, 0.8)
-		emitter.Speed = NumberRange.new(1, 3)
-		emitter.Size = NumberSequence.new(0.45, 0)
-		emitter.LightEmission = 0.9
-		emitter.Color = trail.Color
-		emitter.Parent = hrp
-	end
-end
-
-local function refreshAccessories()
-	clearVisuals()
-	if not isAuthenticated then return end
-	applyTrails()
-
-	if Config.SenseiHat then
-		createNeonAccessory(
-			"NeonSenseiHat",
-			Color3.fromRGB(255, 115, 0),
-			Enum.Material.Neon,
-			Vector3.new(4.2, 0.4, 4.2),
-			CFrame.new(0, 3.2, 0),
-			false
-		)
-		createNeonAccessory(
-			"NeonSenseiCone",
-			Color3.fromRGB(255, 90, 0),
-			Enum.Material.Neon,
-			Vector3.new(2.2, 1.4, 2.2),
-			CFrame.new(0, 3.8, 0),
-			false
-		)
-	end
-
-	if Config.DemonHorns then
-		createNeonAccessory(
-			"NeonDemonHornL",
-			Color3.fromRGB(255, 25, 45),
-			Enum.Material.Neon,
-			Vector3.new(0.35, 1.2, 0.35),
-			CFrame.new(-0.75, 3.35, 0) * CFrame.Angles(0, 0, math.rad(25)),
-			false
-		)
-		createNeonAccessory(
-			"NeonDemonHornR",
-			Color3.fromRGB(255, 25, 45),
-			Enum.Material.Neon,
-			Vector3.new(0.35, 1.2, 0.35),
-			CFrame.new(0.75, 3.35, 0) * CFrame.Angles(0, 0, math.rad(-25)),
-			false
-		)
-	end
-
-	if Config.GoldenHalo then
-		createNeonAccessory(
-			"GoldenHalo",
-			Color3.fromRGB(255, 205, 40),
-			Enum.Material.Neon,
-			Vector3.new(1.4, 1.4, 0.25),
-			CFrame.new(0, 3.6, 0) * CFrame.Angles(math.rad(90), 0, 0),
-			true
-		)
-	end
-end
-
--- Клиентская примерка аксессуара Roblox по Asset ID (с поддержкой fallback через GetObjects и сваркой к голове)
-local function equipClientAccessoryById(assetId)
-	if not isAuthenticated then
-		return false, "KEY REQUIRED"
-	end
-
-	local cleanId = tostring(assetId or ""):match("%d+")
-	local numId = tonumber(cleanId)
-	if not numId then
-		return false, "INVALID ID"
-	end
-
-	local char = getCharacter()
-	local hum = getHumanoid()
-	local head = char and (char:FindFirstChild("Head") or getHRP())
-	if not char or not hum then
-		return false, "NO CHARACTER"
-	end
-
-	local loadedObjects = {}
-	local okLocal, localModel = pcall(function()
-		return InsertService:LoadLocalAsset("rbxassetid://" .. tostring(numId))
+local function getGuiParent(): Instance
+	local ok, hui = pcall(function()
+		return gethui and gethui() or nil
 	end)
-	if okLocal and localModel then
-		table.insert(loadedObjects, localModel)
+	if ok and hui then
+		return hui
 	end
+	local pg = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui")
+	local okCore, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	return (okCore and coreGui) or pg
+end
 
-	if #loadedObjects == 0 and type(game.GetObjects) == "function" then
-		local okObjs, objs = pcall(function()
-			return game:GetObjects("rbxassetid://" .. tostring(numId))
-		end)
-		if okObjs and type(objs) == "table" then
-			for _, o in ipairs(objs) do
-				table.insert(loadedObjects, o)
-			end
-		end
+local guiParent = getGuiParent()
+
+local existingGui = guiParent:FindFirstChild("NeonOrangeMenu")
+if existingGui then
+	existingGui:Destroy()
+end
+
+local THEME = {
+	BgMain = Color3.fromRGB(10, 10, 12),
+	BgCard = Color3.fromRGB(18, 18, 22),
+	BgInput = Color3.fromRGB(26, 26, 32),
+	NeonOrange = Color3.fromRGB(255, 106, 0),
+	BrightOrange = Color3.fromRGB(255, 154, 46),
+	GlowOrange = Color3.fromRGB(255, 85, 0),
+	TextMain = Color3.fromRGB(245, 245, 250),
+	TextMuted = Color3.fromRGB(145, 145, 160),
+	Success = Color3.fromRGB(255, 140, 26),
+	OffState = Color3.fromRGB(40, 40, 48),
+}
+
+local state = {
+	triggerEnabled = false,
+	fullSmashEnabled = false,
+	macroEnabled = false,
+	macroKey = Enum.KeyCode.F,
+	macroHolding = false,
+	isListeningKey = false,
+	minimized = false,
+	equippedAccessories = {} :: { Instance },
+}
+
+-- Функции ввода под Xeno
+local function pressMouse1()
+	if typeof(mouse1press) == "function" then
+		pcall(mouse1press)
+		return
 	end
+	local cam = Workspace.CurrentCamera
+	local center = cam and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or Vector2.new(500, 500)
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 1)
+	end)
+end
 
-	if #loadedObjects == 0 then
-		return false, "LOAD FAILED"
+local function releaseMouse1()
+	if typeof(mouse1release) == "function" then
+		pcall(mouse1release)
+		return
 	end
+	local cam = Workspace.CurrentCamera
+	local center = cam and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or Vector2.new(500, 500)
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 1)
+	end)
+end
 
-	local attachedCount = 0
-
-	local function weldPartToHead(part)
-		if not head then return end
-		local clonePart = part:Clone()
-		clonePart.Anchored = false
-		clonePart.CanCollide = false
-		clonePart.Massless = true
-		clonePart.Parent = visualFolder
-
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = head
-		weld.Part1 = clonePart
-		weld.Parent = clonePart
-		clonePart.CFrame = head.CFrame * CFrame.new(0, 0.65, 0)
-
-		table.insert(equippedClientAccessories, clonePart)
-		attachedCount = attachedCount + 1
+local function singleClick()
+	if typeof(mouse1click) == "function" then
+		pcall(mouse1click)
+		return
 	end
+	pressMouse1()
+	task.wait(0.004)
+	releaseMouse1()
+end
 
-	local function attachNode(node)
-		if node:IsA("Accessory") then
-			local cloneAcc = node:Clone()
-			table.insert(equippedClientAccessories, cloneAcc)
-			local added = pcall(function()
-				hum:AddAccessory(cloneAcc)
+-- Перетаскивание мышкой
+local function makeDraggable(dragHandle: GuiObject, targetFrame: GuiObject)
+	local dragging = false
+	local dragInput: InputObject? = nil
+	local dragStart = Vector3.zero
+	local startPos = UDim2.new()
+
+	dragHandle.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = targetFrame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
 			end)
-			if added and cloneAcc.Parent == char then
-				attachedCount = attachedCount + 1
-			else
-				local handle = cloneAcc:FindFirstChild("Handle")
-				if handle and handle:IsA("BasePart") then
-					weldPartToHead(handle)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			targetFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+local function addCorner(parent: Instance, radius: number)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius)
+	corner.Parent = parent
+	return corner
+end
+
+local function addStroke(parent: Instance, color: Color3, thickness: number, transparency: number?)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color
+	stroke.Thickness = thickness
+	stroke.Transparency = transparency or 0
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = parent
+	return stroke
+end
+
+-- GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "NeonOrangeMenu"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = guiParent
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.fromOffset(370, 440)
+mainFrame.Position = UDim2.new(0.5, -185, 0.5, -220)
+mainFrame.BackgroundColor3 = THEME.BgMain
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+addCorner(mainFrame, 14)
+local mainStroke = addStroke(mainFrame, THEME.NeonOrange, 1.8, 0.15)
+
+local strokeGrad = Instance.new("UIGradient")
+strokeGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, THEME.BrightOrange),
+	ColorSequenceKeypoint.new(0.5, THEME.GlowOrange),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 60, 0)),
+})
+strokeGrad.Rotation = 45
+strokeGrad.Parent = mainStroke
+
+local header = Instance.new("Frame")
+header.Name = "Header"
+header.Size = UDim2.new(1, 0, 0, 46)
+header.BackgroundColor3 = THEME.BgCard
+header.BorderSizePixel = 0
+header.Parent = mainFrame
+addCorner(header, 14)
+
+local headerFix = Instance.new("Frame")
+headerFix.Size = UDim2.new(1, 0, 0, 14)
+headerFix.Position = UDim2.new(0, 0, 1, -14)
+headerFix.BackgroundColor3 = THEME.BgCard
+headerFix.BorderSizePixel = 0
+headerFix.Parent = header
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -90, 1, 0)
+titleLabel.Position = UDim2.fromOffset(14, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 15
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.TextColor3 = THEME.TextMain
+titleLabel.RichText = true
+titleLabel.Text = 'BLADE BALL <font color="#FF6A00">// XENO</font>'
+titleLabel.Parent = header
+
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Size = UDim2.fromOffset(28, 28)
+minimizeBtn.Position = UDim2.new(1, -38, 0.5, -14)
+minimizeBtn.BackgroundColor3 = THEME.BgInput
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.TextSize = 16
+minimizeBtn.TextColor3 = THEME.BrightOrange
+minimizeBtn.Text = "—"
+minimizeBtn.AutoButtonColor = false
+minimizeBtn.Parent = header
+addCorner(minimizeBtn, 7)
+addStroke(minimizeBtn, THEME.NeonOrange, 1, 0.4)
+
+local miniSquare = Instance.new("TextButton")
+miniSquare.Name = "MiniSquare"
+miniSquare.Size = UDim2.fromOffset(52, 52)
+miniSquare.Position = UDim2.new(0.5, -26, 0.5, -26)
+miniSquare.BackgroundColor3 = THEME.BgMain
+miniSquare.Font = Enum.Font.GothamBold
+miniSquare.TextSize = 14
+miniSquare.TextColor3 = THEME.BrightOrange
+miniSquare.Text = "BB"
+miniSquare.Visible = false
+miniSquare.AutoButtonColor = false
+miniSquare.Parent = screenGui
+addCorner(miniSquare, 12)
+local miniStroke = addStroke(miniSquare, THEME.NeonOrange, 2, 0.05)
+
+task.spawn(function()
+	while screenGui.Parent do
+		local t1 = TweenService:Create(miniStroke, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+			Transparency = 0.55,
+			Thickness = 1.4,
+		})
+		t1:Play()
+		t1.Completed:Wait()
+		local t2 = TweenService:Create(miniStroke, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+			Transparency = 0.05,
+			Thickness = 2.3,
+		})
+		t2:Play()
+		t2.Completed:Wait()
+	end
+end)
+
+makeDraggable(header, mainFrame)
+makeDraggable(miniSquare, miniSquare)
+
+local content = Instance.new("ScrollingFrame")
+content.Size = UDim2.new(1, -24, 1, -58)
+content.Position = UDim2.fromOffset(12, 52)
+content.BackgroundTransparency = 1
+content.ScrollBarThickness = 3
+content.ScrollBarImageColor3 = THEME.NeonOrange
+content.CanvasSize = UDim2.new(0, 0, 0, 0)
+content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.Parent = mainFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 10)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = content
+
+local function createCard(height: number, order: number): Frame
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, height)
+	card.BackgroundColor3 = THEME.BgCard
+	card.BorderSizePixel = 0
+	card.LayoutOrder = order
+	card.Parent = content
+	addCorner(card, 11)
+	addStroke(card, THEME.NeonOrange, 1, 0.65)
+	return card
+end
+
+local function createToggle(parent: Instance, pos: UDim2, initial: boolean, onChanged: (boolean) -> ())
+	local active = initial
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.fromOffset(46, 24)
+	track.Position = pos
+	track.BackgroundColor3 = active and THEME.NeonOrange or THEME.OffState
+	track.Text = ""
+	track.AutoButtonColor = false
+	track.Parent = parent
+	addCorner(track, 12)
+	addStroke(track, THEME.NeonOrange, 1, active and 0.1 or 0.7)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(18, 18)
+	knob.Position = active and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3)
+	knob.BackgroundColor3 = THEME.TextMain
+	knob.BorderSizePixel = 0
+	knob.Parent = track
+	addCorner(knob, 9)
+
+	local function refresh()
+		TweenService:Create(track, TweenInfo.new(0.16), {
+			BackgroundColor3 = active and THEME.NeonOrange or THEME.OffState,
+		}):Play()
+		TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = active and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3),
+		}):Play()
+	end
+
+	track.MouseButton1Click:Connect(function()
+		active = not active
+		refresh()
+		onChanged(active)
+	end)
+
+	return track
+end
+
+-- 1. ТРИГГЕР-БОТ + ПОЛНЫЙ РАЗНОС
+local triggerCard = createCard(124, 1)
+
+local trigTitle = Instance.new("TextLabel")
+trigTitle.Size = UDim2.new(1, -70, 0, 22)
+trigTitle.Position = UDim2.fromOffset(12, 10)
+trigTitle.BackgroundTransparency = 1
+trigTitle.Font = Enum.Font.GothamBold
+trigTitle.TextSize = 14
+trigTitle.TextXAlignment = Enum.TextXAlignment.Left
+trigTitle.TextColor3 = THEME.TextMain
+trigTitle.Text = "Триггер-бот (Автоотбивание)"
+trigTitle.Parent = triggerCard
+
+local trigDesc = Instance.new("TextLabel")
+trigDesc.Size = UDim2.new(1, -70, 0, 32)
+trigDesc.Position = UDim2.fromOffset(12, 30)
+trigDesc.BackgroundTransparency = 1
+trigDesc.Font = Enum.Font.Gotham
+trigDesc.TextSize = 11
+trigDesc.TextWrapped = true
+trigDesc.TextXAlignment = Enum.TextXAlignment.Left
+trigDesc.TextYAlignment = Enum.TextYAlignment.Top
+trigDesc.TextColor3 = THEME.TextMuted
+trigDesc.Text = "Расчёт скорости мяча и дистанции до цели для точного парирования."
+trigDesc.Parent = triggerCard
+
+createToggle(triggerCard, UDim2.new(1, -58, 0, 14), false, function(val)
+	state.triggerEnabled = val
+end)
+
+local smashLine = Instance.new("Frame")
+smashLine.Size = UDim2.new(1, -24, 0, 42)
+smashLine.Position = UDim2.fromOffset(12, 70)
+smashLine.BackgroundColor3 = THEME.BgInput
+smashLine.BorderSizePixel = 0
+smashLine.Parent = triggerCard
+addCorner(smashLine, 8)
+addStroke(smashLine, THEME.BrightOrange, 1, 0.5)
+
+local smashLabel = Instance.new("TextLabel")
+smashLabel.Size = UDim2.new(1, -66, 1, 0)
+smashLabel.Position = UDim2.fromOffset(10, 0)
+smashLabel.BackgroundTransparency = 1
+smashLabel.Font = Enum.Font.GothamBold
+smashLabel.TextSize = 12
+smashLabel.TextXAlignment = Enum.TextXAlignment.Left
+smashLabel.TextColor3 = THEME.BrightOrange
+smashLabel.Text = "Полный разнос (100% + аим на цель)"
+smashLabel.Parent = smashLine
+
+createToggle(smashLine, UDim2.new(1, -54, 0.5, -12), false, function(val)
+	state.fullSmashEnabled = val
+end)
+
+-- 2. МАКРОС (200 CPS + ВЫБОР КЛАВИШИ)
+local macroCard = createCard(104, 2)
+
+local macroTitle = Instance.new("TextLabel")
+macroTitle.Size = UDim2.new(1, -135, 0, 22)
+macroTitle.Position = UDim2.fromOffset(12, 12)
+macroTitle.BackgroundTransparency = 1
+macroTitle.Font = Enum.Font.GothamBold
+macroTitle.TextSize = 14
+macroTitle.TextXAlignment = Enum.TextXAlignment.Left
+macroTitle.TextColor3 = THEME.TextMain
+macroTitle.Text = "Макрос (200 CPS)"
+macroTitle.Parent = macroCard
+
+local keybindBtn = Instance.new("TextButton")
+keybindBtn.Name = "KeybindBtn"
+keybindBtn.Size = UDim2.fromOffset(64, 26)
+keybindBtn.Position = UDim2.new(1, -130, 0, 11)
+keybindBtn.BackgroundColor3 = THEME.BgInput
+keybindBtn.Font = Enum.Font.GothamBold
+keybindBtn.TextSize = 11
+keybindBtn.TextColor3 = THEME.BrightOrange
+keybindBtn.Text = "[" .. state.macroKey.Name .. "]"
+keybindBtn.AutoButtonColor = false
+keybindBtn.Parent = macroCard
+addCorner(keybindBtn, 6)
+addStroke(keybindBtn, THEME.NeonOrange, 1, 0.35)
+
+createToggle(macroCard, UDim2.new(1, -58, 0, 12), false, function(val)
+	state.macroEnabled = val
+	if not val then
+		state.macroHolding = false
+		releaseMouse1()
+	end
+end)
+
+local macroDesc = Instance.new("TextLabel")
+macroDesc.Size = UDim2.new(1, -24, 0, 44)
+macroDesc.Position = UDim2.fromOffset(12, 46)
+macroDesc.BackgroundTransparency = 1
+macroDesc.Font = Enum.Font.Gotham
+macroDesc.TextSize = 11
+macroDesc.TextWrapped = true
+macroDesc.TextXAlignment = Enum.TextXAlignment.Left
+macroDesc.TextYAlignment = Enum.TextYAlignment.Top
+macroDesc.TextColor3 = THEME.TextMuted
+macroDesc.Text = "Кликни на бинд справа и нажми клавишу. При зажатии кликает с интервалом 0.005s (200 кликов/сек)."
+macroDesc.Parent = macroCard
+
+keybindBtn.MouseButton1Click:Connect(function()
+	state.isListeningKey = true
+	keybindBtn.Text = "..."
+end)
+
+-- 3. ЭКИПИРОВКА АКСЕССУАРОВ ПО ID
+local equipCard = createCard(116, 3)
+
+local equipTitle = Instance.new("TextLabel")
+equipTitle.Size = UDim2.new(1, -24, 0, 22)
+equipTitle.Position = UDim2.fromOffset(12, 10)
+equipTitle.BackgroundTransparency = 1
+equipTitle.Font = Enum.Font.GothamBold
+equipTitle.TextSize = 14
+equipTitle.TextXAlignment = Enum.TextXAlignment.Left
+equipTitle.TextColor3 = THEME.TextMain
+equipTitle.Text = "Экипировка по ID (Каталог)"
+equipTitle.Parent = equipCard
+
+local idBox = Instance.new("TextBox")
+idBox.Size = UDim2.new(1, -116, 0, 34)
+idBox.Position = UDim2.fromOffset(12, 38)
+idBox.BackgroundColor3 = THEME.BgInput
+idBox.Font = Enum.Font.GothamMedium
+idBox.TextSize = 13
+idBox.PlaceholderText = "Введите Asset ID..."
+idBox.PlaceholderColor3 = THEME.TextMuted
+idBox.TextColor3 = THEME.TextMain
+idBox.Text = ""
+idBox.ClearTextOnFocus = false
+idBox.Parent = equipCard
+addCorner(idBox, 7)
+addStroke(idBox, THEME.NeonOrange, 1, 0.45)
+
+local equipBtn = Instance.new("TextButton")
+equipBtn.Size = UDim2.fromOffset(86, 34)
+equipBtn.Position = UDim2.new(1, -98, 0, 38)
+equipBtn.BackgroundColor3 = THEME.NeonOrange
+equipBtn.Font = Enum.Font.GothamBold
+equipBtn.TextSize = 12
+equipBtn.TextColor3 = THEME.BgMain
+equipBtn.Text = "Надеть"
+equipBtn.AutoButtonColor = false
+equipBtn.Parent = equipCard
+addCorner(equipBtn, 7)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -24, 0, 22)
+statusLabel.Position = UDim2.fromOffset(12, 78)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 11
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextColor3 = THEME.TextMuted
+statusLabel.Text = "Статус: ожидает ID аксессуара"
+statusLabel.Parent = equipCard
+
+-- Сворачивание / разворачивание квадратика
+minimizeBtn.MouseButton1Click:Connect(function()
+	state.minimized = true
+	miniSquare.Position = mainFrame.Position
+	mainFrame.Visible = false
+	miniSquare.Visible = true
+end)
+
+local miniClickStart = Vector2.zero
+miniSquare.InputBegan:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		miniClickStart = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+
+miniSquare.InputEnded:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local dist = (Vector2.new(input.Position.X, input.Position.Y) - miniClickStart).Magnitude
+		if dist < 6 then
+			state.minimized = false
+			mainFrame.Position = miniSquare.Position
+			miniSquare.Visible = false
+			mainFrame.Visible = true
+		end
+	end
+end)
+
+-- ============================================================================
+-- ЛОГИКА BLADE BALL: ТРИГГЕР-БОТ + ПОЛНЫЙ РАЗНОС
+-- ============================================================================
+local lastParryTime = 0
+local lastParriedBall: BasePart? = nil
+
+local function getBallsFolder(): Instance?
+	return Workspace:FindFirstChild("Balls")
+end
+
+local function findActiveBallForMe(rootPart: BasePart): BasePart?
+	local ballsFolder = getBallsFolder()
+	local bestBall: BasePart? = nil
+	local bestDist = math.huge
+
+	local list: { Instance } = ballsFolder and ballsFolder:GetChildren() or Workspace:GetChildren()
+	for _, item in ipairs(list) do
+		local part: BasePart? = nil
+		if item:IsA("BasePart") then
+			part = item
+		elseif item:IsA("Model") then
+			part = (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+		end
+
+		if part then
+			local targetAttr = part:GetAttribute("target") or item:GetAttribute("target")
+			local isTargetedAtMe = (targetAttr == localPlayer.Name) or (targetAttr == nil)
+			if isTargetedAtMe then
+				local d = (part.Position - rootPart.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestBall = part
 				end
-				cloneAcc:Destroy()
-			end
-		elseif node:IsA("BasePart") and node.Name == "Handle" then
-			weldPartToHead(node)
-		else
-			for _, child in ipairs(node:GetChildren()) do
-				attachNode(child)
 			end
 		end
 	end
 
-	for _, obj in ipairs(loadedObjects) do
-		attachNode(obj)
-		pcall(function()
-			obj:Destroy()
-		end)
-	end
-
-	if attachedCount > 0 then
-		return true, "EQUIPPED #" .. tostring(numId)
-	end
-	return false, "NO ACCESSORY"
+	return bestBall
 end
 
--- Ball ESP (подсветка мяча + скорость/дистанция)
-local ballHighlight = Instance.new("Highlight")
-ballHighlight.Name = "AkivoraBallHighlight"
-ballHighlight.FillColor = Color3.fromRGB(255, 115, 0)
-ballHighlight.OutlineColor = Color3.fromRGB(255, 210, 70)
-ballHighlight.FillTransparency = 0.55
-ballHighlight.OutlineTransparency = 0
-ballHighlight.Enabled = false
-ballHighlight.Parent = Workspace
-
-local ballBillboard = Instance.new("BillboardGui")
-ballBillboard.Name = "AkivoraBallInfo"
-ballBillboard.Size = UDim2.fromOffset(170, 36)
-ballBillboard.StudsOffset = Vector3.new(0, 2.5, 0)
-ballBillboard.AlwaysOnTop = true
-ballBillboard.Enabled = false
-ballBillboard.Parent = Workspace
-
-local ballInfoLabel = Instance.new("TextLabel")
-ballInfoLabel.Size = UDim2.fromScale(1, 1)
-ballInfoLabel.BackgroundTransparency = 1
-ballInfoLabel.TextColor3 = Color3.fromRGB(255, 145, 35)
-ballInfoLabel.TextStrokeTransparency = 0.2
-ballInfoLabel.Font = Enum.Font.FredokaOne
-ballInfoLabel.TextSize = 13
-ballInfoLabel.Text = "BALL"
-ballInfoLabel.Parent = ballBillboard
-
--- Player ESP (подсветка игроков + ник и дистанция)
-local playerESPObjects = {}
-
-local function removePlayerESP(plr)
-	local entry = playerESPObjects[plr]
-	if entry then
-		if entry.highlight then entry.highlight:Destroy() end
-		if entry.billboard then entry.billboard:Destroy() end
-		playerESPObjects[plr] = nil
+local function getBallSpeed(ball: BasePart): number
+	local v = ball.AssemblyLinearVelocity.Magnitude
+	if ball.Velocity and ball.Velocity.Magnitude > v then
+		v = ball.Velocity.Magnitude
 	end
-end
-
-local function updatePlayerESP()
-	if not isAuthenticated or not Config.PlayerESP then
-		for plr, _ in pairs(playerESPObjects) do
-			removePlayerESP(plr)
+	local speedAttr = ball:GetAttribute("speed") or ball:GetAttribute("Speed")
+	if typeof(speedAttr) == "number" and speedAttr > v then
+		v = speedAttr
+	end
+	local zoomies = ball:FindFirstChild("zoomies")
+	if zoomies and zoomies:IsA("BasePart") then
+		local zv = zoomies.AssemblyLinearVelocity.Magnitude
+		if zv > v then
+			v = zv
 		end
-		return
 	end
+	return v
+end
 
-	local myHRP = getHRP()
-
+local function findNearestTargetPlayer(myRoot: BasePart): BasePart?
+	local bestRoot: BasePart? = nil
+	local bestDist = math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer then
-			local char = plr.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-
-			if char and hrp and hum and hum.Health > 0 then
-				local entry = playerESPObjects[plr]
-				if not entry then
-					local hl = Instance.new("Highlight")
-					hl.Name = "AkivoraPlayerHL"
-					hl.FillColor = Color3.fromRGB(255, 110, 15)
-					hl.OutlineColor = Color3.fromRGB(255, 190, 65)
-					hl.FillTransparency = 0.72
-					hl.OutlineTransparency = 0.1
-					hl.Parent = Workspace
-
-					local bb = Instance.new("BillboardGui")
-					bb.Name = "AkivoraPlayerTag"
-					bb.Size = UDim2.fromOffset(180, 32)
-					bb.StudsOffset = Vector3.new(0, 3.2, 0)
-					bb.AlwaysOnTop = true
-					bb.Parent = Workspace
-
-					local lbl = Instance.new("TextLabel")
-					lbl.Size = UDim2.fromScale(1, 1)
-					lbl.BackgroundTransparency = 1
-					lbl.TextColor3 = Color3.fromRGB(255, 175, 70)
-					lbl.TextStrokeTransparency = 0.25
-					lbl.Font = Enum.Font.FredokaOne
-					lbl.TextSize = 12
-					lbl.Parent = bb
-
-					entry = { highlight = hl, billboard = bb, label = lbl }
-					playerESPObjects[plr] = entry
+		if plr ~= localPlayer and plr.Character then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and hrp:IsA("BasePart") and hum and hum.Health > 0 then
+				local d = (hrp.Position - myRoot.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestRoot = hrp
 				end
-
-				entry.highlight.Adornee = char
-				entry.highlight.Enabled = true
-				entry.billboard.Adornee = hrp
-				entry.billboard.Enabled = true
-
-				local distText = myHRP and (tostring(math.floor((hrp.Position - myHRP.Position).Magnitude)) .. "m") or ""
-				entry.label.Text = string.format("%s [%s]", plr.Name, distText)
-			else
-				removePlayerESP(plr)
 			end
 		end
 	end
+	return bestRoot
 end
 
-Players.PlayerRemoving:Connect(removePlayerESP)
-
--- Кастомное небо
-local currentSky = nil
-local colorCorrection = Lighting:FindFirstChild("AkivoraColorCorrection")
-if not colorCorrection then
-	colorCorrection = Instance.new("ColorCorrectionEffect")
-	colorCorrection.Name = "AkivoraColorCorrection"
-	colorCorrection.Parent = Lighting
-end
-
-local function applySkyPreset(presetName)
-	if not isAuthenticated then return end
-	Config.SkyPreset = presetName
-	if currentSky then
-		currentSky:Destroy()
-		currentSky = nil
+local function triggerParryAction(character: Model, rootPart: BasePart, ball: BasePart)
+	-- В режиме "Полный разнос" направляем камеру и персонажа на цель или мяч
+	if state.fullSmashEnabled then
+		local targetRoot = findNearestTargetPlayer(rootPart)
+		local aimPos = targetRoot and targetRoot.Position or ball.Position
+		local cam = Workspace.CurrentCamera
+		if cam then
+			cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos)
+		end
+		local flatAim = Vector3.new(aimPos.X, rootPart.Position.Y, aimPos.Z)
+		if (flatAim - rootPart.Position).Magnitude > 0.1 then
+			rootPart.CFrame = CFrame.lookAt(rootPart.Position, flatAim)
+		end
 	end
 
-	local data = SkyPresets[presetName]
-	if not data then
-		colorCorrection.TintColor = Color3.fromRGB(255, 255, 255)
+	-- Попытка нажать UI-кнопку блока Blade Ball через getconnections / firesignal
+	local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
+	local hotbar = pg and pg:FindFirstChild("Hotbar")
+	local blockBtn = hotbar and hotbar:FindFirstChild("Block")
+	if blockBtn and typeof(getconnections) == "function" then
+		for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+			local okSig, sig = pcall(function()
+				return (blockBtn :: any)[sigName]
+			end)
+			if okSig and sig then
+				local okConn, conns = pcall(getconnections, sig)
+				if okConn and type(conns) == "table" then
+					for _, conn in ipairs(conns) do
+						pcall(function()
+							if conn.Fire then
+								conn:Fire()
+							elseif type(conn.Function) == "function" then
+								conn.Function()
+							end
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	-- Поиск возможного RemoteEvent парирования в ReplicatedStorage
+	for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+		if desc:IsA("RemoteEvent") and string.find(string.lower(desc.Name), "parry") then
+			pcall(function()
+				desc:FireServer()
+			end)
+		end
+	end
+
+	-- Клик мыши / активация инструмента как надёжный резерв
+	local tool = character:FindFirstChildOfClass("Tool")
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+	singleClick()
+end
+
+RunService.PreSimulation:Connect(function(dt: number)
+	if not state.triggerEnabled then
 		return
 	end
 
-	local sky = Instance.new("Sky")
-	sky.Name = "AkivoraSky"
-	sky.SkyboxFt = data.SkyboxFt
-	sky.SkyboxBk = data.SkyboxBk
-	sky.SkyboxDn = data.SkyboxDn
-	sky.SkyboxUp = data.SkyboxUp
-	sky.SkyboxLf = data.SkyboxLf
-	sky.SkyboxRt = data.SkyboxRt
-	sky.Parent = Lighting
-	currentSky = sky
-
-	colorCorrection.TintColor = data.Tint
-	Lighting.Ambient = data.Ambient
-end
-
--- FPS Буст и очистка эффектов
-local function applyFPSOptimizations()
-	if not isAuthenticated then return end
-
-	if Config.PotatoGraphics then
-		pcall(function()
-			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-		end)
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if obj:IsA("BasePart") then
-				obj.Material = Enum.Material.SmoothPlastic
-				obj.Reflectance = 0
-			elseif obj:IsA("Decal") or obj:IsA("Texture") then
-				obj.Transparency = 1
-			end
-		end
+	local character = localPlayer.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not rootPart or not rootPart:IsA("BasePart") then
+		return
 	end
 
-	if Config.RemoveEffects then
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if obj:IsA("ParticleEmitter") or obj:IsA("Beam") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
-				if obj.Name ~= "AkivoraEmitter" then
-					obj.Enabled = false
-				end
-			end
+	local ball = findActiveBallForMe(rootPart)
+	if not ball then
+		lastParriedBall = nil
+		return
+	end
+
+	local targetAttr = ball:GetAttribute("target")
+	if targetAttr ~= nil and targetAttr ~= localPlayer.Name then
+		if ball == lastParriedBall then
+			lastParriedBall = nil
 		end
-		for _, obj in ipairs(Lighting:GetChildren()) do
-			if obj:IsA("PostEffect") and obj.Name ~= "AkivoraColorCorrection" then
-				obj.Enabled = false
-			end
+		return
+	end
+
+	local distance = (rootPart.Position - ball.Position).Magnitude
+	local speed = getBallSpeed(ball)
+	if speed < 1 then
+		return
+	end
+
+	local timeToImpact = distance / speed
+	local ping = 0
+	pcall(function()
+		ping = localPlayer:GetNetworkPing()
+	end)
+
+	-- В "Полном разносе" расширяем порог и снижаем кулдаун для 100% отбивания
+	local threshold = state.fullSmashEnabled
+		and math.clamp(0.68 + ping * 0.6 + dt * 2, 0.55, 1.35)
+		or math.clamp(0.45 + ping * 0.5 + dt, 0.35, 0.95)
+
+	local maxDist = state.fullSmashEnabled and 65 or 42
+	local cooldown = state.fullSmashEnabled and 0.05 or 0.14
+	local now = os.clock()
+
+	if distance <= maxDist and timeToImpact <= threshold and (now - lastParryTime) >= cooldown then
+		if ball ~= lastParriedBall or state.fullSmashEnabled then
+			lastParryTime = now
+			lastParriedBall = ball
+			triggerParryAction(character, rootPart, ball)
 		end
 	end
-end
+end)
 
--- Макро 200 CPS при зажатии клавиши
-UserInputService.InputEnded:Connect(function(input)
-	if input.KeyCode == Config.MacroKey then
-		Config.MacroHolding = false
+-- ============================================================================
+-- ЛОГИКА МАКРОСА (200 CPS)
+-- ============================================================================
+UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+	if state.isListeningKey then
+		if input.UserInputType == Enum.UserInputType.Keyboard then
+			state.macroKey = input.KeyCode
+			keybindBtn.Text = "[" .. state.macroKey.Name .. "]"
+			state.isListeningKey = false
+		end
+		return
+	end
+
+	if gameProcessed then
+		return
+	end
+
+	if state.macroEnabled and input.KeyCode == state.macroKey then
+		state.macroHolding = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if input.KeyCode == state.macroKey then
+		state.macroHolding = false
+		releaseMouse1()
 	end
 end)
 
 task.spawn(function()
-	while true do
-		if isAuthenticated and Config.MacroEnabled and Config.MacroHolding then
-			local interval = 1 / math.max(1, Config.MacroCPS)
-			for _ = 1, 10 do
-				performClick()
-			end
-			task.wait(interval * 10)
+	local interval = 1 / 200 -- 0.005 сек (200 CPS)
+	while screenGui.Parent do
+		if state.macroEnabled and state.macroHolding then
+			pressMouse1()
+			task.wait(interval * 0.5)
+			releaseMouse1()
+			task.wait(interval * 0.5)
 		else
-			task.wait(0.02)
+			RunService.Heartbeat:Wait()
 		end
 	end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
-	if not isAuthenticated then return end
-	task.wait(0.6)
-	refreshAccessories()
-	applyFPSOptimizations()
-end)
-
--- GUI: Неоново-оранжево-чёрное меню
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "BladeBallByAkivoraGui"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-local parentGui = pcall(function() return gethui() end) and gethui() or LocalPlayer:WaitForChild("PlayerGui")
-ScreenGui.Parent = parentGui
-
--- Окно проверки ключа
-local KeyFrame = Instance.new("Frame")
-KeyFrame.Name = "KeyFrame"
-KeyFrame.Size = UDim2.fromOffset(420, 230)
-KeyFrame.Position = UDim2.fromScale(0.5, 0.5)
-KeyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-KeyFrame.BackgroundColor3 = Color3.fromRGB(13, 14, 17)
-KeyFrame.BorderSizePixel = 0
-KeyFrame.Visible = true
-KeyFrame.Parent = ScreenGui
-
-local KeyCorner = Instance.new("UICorner")
-KeyCorner.CornerRadius = UDim.new(0, 12)
-KeyCorner.Parent = KeyFrame
-
-local KeyStroke = Instance.new("UIStroke")
-KeyStroke.Color = Color3.fromRGB(255, 110, 15)
-KeyStroke.Thickness = 2
-KeyStroke.Parent = KeyFrame
-
-local KeyTitle = Instance.new("TextLabel")
-KeyTitle.Size = UDim2.new(1, -24, 0, 34)
-KeyTitle.Position = UDim2.fromOffset(12, 12)
-KeyTitle.BackgroundTransparency = 1
-KeyTitle.Text = "Blade Ball by: Akivora"
-KeyTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-KeyTitle.Font = Enum.Font.Arcade
-KeyTitle.TextSize = 18
-KeyTitle.Parent = KeyFrame
-
-local KeyStrokeTitle = Instance.new("UIStroke")
-KeyStrokeTitle.Color = Color3.fromRGB(255, 115, 0)
-KeyStrokeTitle.Thickness = 1.1
-KeyStrokeTitle.Transparency = 0.25
-KeyStrokeTitle.Parent = KeyTitle
-
-local KeyGradient = Instance.new("UIGradient")
-KeyGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(20, 20, 24)),
-	ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 115, 0)),
-	ColorSequenceKeypoint.new(0.65, Color3.fromRGB(255, 175, 45)),
-	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(20, 20, 24))
-})
-KeyGradient.Parent = KeyTitle
-
-local KeySubtitle = Instance.new("TextLabel")
-KeySubtitle.Size = UDim2.new(1, -24, 0, 22)
-KeySubtitle.Position = UDim2.fromOffset(12, 48)
-KeySubtitle.BackgroundTransparency = 1
-KeySubtitle.Text = "PRIVATE ACCESS // ENTER LICENSE KEY"
-KeySubtitle.TextColor3 = Color3.fromRGB(155, 160, 170)
-KeySubtitle.Font = Enum.Font.FredokaOne
-KeySubtitle.TextSize = 12
-KeySubtitle.Parent = KeyFrame
-
-local KeyInput = Instance.new("TextBox")
-KeyInput.Size = UDim2.new(1, -40, 0, 40)
-KeyInput.Position = UDim2.fromOffset(20, 80)
-KeyInput.BackgroundColor3 = Color3.fromRGB(23, 24, 30)
-KeyInput.PlaceholderText = "Введите ключ..."
-KeyInput.Text = ""
-KeyInput.ClearTextOnFocus = false
-KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-KeyInput.PlaceholderColor3 = Color3.fromRGB(130, 135, 145)
-KeyInput.Font = Enum.Font.FredokaOne
-KeyInput.TextSize = 13
-KeyInput.Parent = KeyFrame
-
-local KeyInputCorner = Instance.new("UICorner")
-KeyInputCorner.CornerRadius = UDim.new(0, 8)
-KeyInputCorner.Parent = KeyInput
-
-local KeyInputStroke = Instance.new("UIStroke")
-KeyInputStroke.Color = Color3.fromRGB(255, 110, 15)
-KeyInputStroke.Thickness = 1
-KeyInputStroke.Transparency = 0.65
-KeyInputStroke.Parent = KeyInput
-
-local KeyStatus = Instance.new("TextLabel")
-KeyStatus.Size = UDim2.new(1, -40, 0, 20)
-KeyStatus.Position = UDim2.fromOffset(20, 124)
-KeyStatus.BackgroundTransparency = 1
-KeyStatus.Text = "Status: Locked"
-KeyStatus.TextColor3 = Color3.fromRGB(165, 170, 180)
-KeyStatus.Font = Enum.Font.FredokaOne
-KeyStatus.TextSize = 11
-KeyStatus.Parent = KeyFrame
-
-local SubmitKeyBtn = Instance.new("TextButton")
-SubmitKeyBtn.Size = UDim2.new(1, -40, 0, 38)
-SubmitKeyBtn.Position = UDim2.fromOffset(20, 152)
-SubmitKeyBtn.BackgroundColor3 = Color3.fromRGB(255, 110, 15)
-SubmitKeyBtn.Text = "UNLOCK HUB"
-SubmitKeyBtn.TextColor3 = Color3.fromRGB(14, 14, 17)
-SubmitKeyBtn.Font = Enum.Font.FredokaOne
-SubmitKeyBtn.TextSize = 13
-SubmitKeyBtn.Parent = KeyFrame
-
-local SubmitKeyCorner = Instance.new("UICorner")
-SubmitKeyCorner.CornerRadius = UDim.new(0, 8)
-SubmitKeyCorner.Parent = SubmitKeyBtn
-
--- Основное окно меню
-local MainFrame = Instance.new("Frame")
-MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.fromOffset(720, 440)
-MainFrame.Position = UDim2.fromScale(0.5, 0.5)
-MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-MainFrame.BackgroundColor3 = Color3.fromRGB(13, 14, 17)
-MainFrame.BorderSizePixel = 0
-MainFrame.Visible = false
-MainFrame.Parent = ScreenGui
-
-local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 12)
-MainCorner.Parent = MainFrame
-
-local MainStroke = Instance.new("UIStroke")
-MainStroke.Color = Color3.fromRGB(255, 110, 15)
-MainStroke.Thickness = 2
-MainStroke.Parent = MainFrame
-
--- Маленький квадратик для возврата меню при сворачивании
-local RestoreSquare = Instance.new("TextButton")
-RestoreSquare.Name = "RestoreSquare"
-RestoreSquare.Size = UDim2.fromOffset(42, 42)
-RestoreSquare.Position = UDim2.new(0.5, -21, 0.5, -21)
-RestoreSquare.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
-RestoreSquare.Text = "AK"
-RestoreSquare.TextColor3 = Color3.fromRGB(255, 115, 0)
-RestoreSquare.Font = Enum.Font.Arcade
-RestoreSquare.TextSize = 15
-RestoreSquare.Visible = false
-RestoreSquare.Parent = ScreenGui
-
-local RestoreCorner = Instance.new("UICorner")
-RestoreCorner.CornerRadius = UDim.new(0, 8)
-RestoreCorner.Parent = RestoreSquare
-
-local RestoreStroke = Instance.new("UIStroke")
-RestoreStroke.Color = Color3.fromRGB(255, 110, 15)
-RestoreStroke.Thickness = 2
-RestoreStroke.Parent = RestoreSquare
-
-local function makeDraggable(frame)
-	frame.Active = true
-	pcall(function()
-		frame.Draggable = true
-	end)
-
-	local dragging = false
-	local dragStart = nil
-	local startPos = nil
-	local movedDistance = 0
-
-	frame.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			movedDistance = 0
-			dragStart = input.Position
-			startPos = frame.Position
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			movedDistance = math.max(movedDistance, delta.Magnitude)
-			if movedDistance > 3 then
-				frame.Position = UDim2.new(
-					startPos.X.Scale,
-					startPos.X.Offset + delta.X,
-					startPos.Y.Scale,
-					startPos.Y.Offset + delta.Y
-				)
-			end
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end)
-
-	return function()
-		return movedDistance > 5
-	end
-end
-
-makeDraggable(KeyFrame)
-makeDraggable(MainFrame)
-local wasRestoreDragged = makeDraggable(RestoreSquare)
-
--- Верхняя панель
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 50)
-TopBar.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = MainFrame
-
-local TopCorner = Instance.new("UICorner")
-TopCorner.CornerRadius = UDim.new(0, 12)
-TopCorner.Parent = TopBar
-
-local TopDivider = Instance.new("Frame")
-TopDivider.Size = UDim2.new(1, 0, 0, 1)
-TopDivider.Position = UDim2.new(0, 0, 1, -1)
-TopDivider.BackgroundColor3 = Color3.fromRGB(255, 110, 15)
-TopDivider.BackgroundTransparency = 0.65
-TopDivider.BorderSizePixel = 0
-TopDivider.Parent = TopBar
-
-local GothicTitle = Instance.new("TextLabel")
-GothicTitle.Size = UDim2.new(0, 290, 1, 0)
-GothicTitle.Position = UDim2.fromOffset(18, 0)
-GothicTitle.BackgroundTransparency = 1
-GothicTitle.Text = "Blade Ball by: Akivora"
-GothicTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-GothicTitle.Font = Enum.Font.Arcade
-GothicTitle.TextSize = 18
-GothicTitle.TextXAlignment = Enum.TextXAlignment.Left
-GothicTitle.Parent = TopBar
-
-local GothicStroke = Instance.new("UIStroke")
-GothicStroke.Color = Color3.fromRGB(255, 115, 0)
-GothicStroke.Thickness = 1.2
-GothicStroke.Transparency = 0.25
-GothicStroke.Parent = GothicTitle
-
-local TitleGradient = Instance.new("UIGradient")
-TitleGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(20, 20, 24)),
-	ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 115, 0)),
-	ColorSequenceKeypoint.new(0.65, Color3.fromRGB(255, 175, 45)),
-	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(20, 20, 24))
-})
-TitleGradient.Parent = GothicTitle
-
-local SubBadge = Instance.new("TextLabel")
-SubBadge.Size = UDim2.new(0, 240, 1, 0)
-SubBadge.Position = UDim2.fromOffset(312, 0)
-SubBadge.BackgroundTransparency = 1
-SubBadge.Text = "NEON ORANGE HUB // XENO"
-SubBadge.TextColor3 = Color3.fromRGB(150, 155, 165)
-SubBadge.Font = Enum.Font.FredokaOne
-SubBadge.TextSize = 12
-SubBadge.TextXAlignment = Enum.TextXAlignment.Left
-SubBadge.Parent = TopBar
-
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.fromOffset(30, 28)
-MinBtn.Position = UDim2.new(1, -76, 0.5, -14)
-MinBtn.BackgroundColor3 = Color3.fromRGB(24, 25, 30)
-MinBtn.Text = "-"
-MinBtn.TextColor3 = Color3.fromRGB(220, 220, 225)
-MinBtn.Font = Enum.Font.FredokaOne
-MinBtn.TextSize = 16
-MinBtn.Parent = TopBar
-
-local MinCorner = Instance.new("UICorner")
-MinCorner.CornerRadius = UDim.new(0, 6)
-MinCorner.Parent = MinBtn
-
-local CloseBtn = Instance.new("TextButton")
-CloseBtn.Size = UDim2.fromOffset(30, 28)
-CloseBtn.Position = UDim2.new(1, -40, 0.5, -14)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(24, 25, 30)
-CloseBtn.Text = "X"
-CloseBtn.TextColor3 = Color3.fromRGB(255, 115, 0)
-CloseBtn.Font = Enum.Font.FredokaOne
-CloseBtn.TextSize = 14
-CloseBtn.Parent = TopBar
-
-local CloseCorner = Instance.new("UICorner")
-CloseCorner.CornerRadius = UDim.new(0, 6)
-CloseCorner.Parent = CloseBtn
-
-local function setMenuMinimized(minimized)
-	if not isAuthenticated then return end
-	MainFrame.Visible = not minimized
-	RestoreSquare.Visible = minimized
-end
-
-MinBtn.MouseButton1Click:Connect(function()
-	setMenuMinimized(true)
-end)
-
-CloseBtn.MouseButton1Click:Connect(function()
-	setMenuMinimized(true)
-end)
-
-RestoreSquare.MouseButton1Click:Connect(function()
-	if not wasRestoreDragged() then
-		setMenuMinimized(false)
-	end
-end)
-
-local isBindingMenuKey = false
-local menuBindBtn = nil
-
-UserInputService.InputBegan:Connect(function(input, gp)
-	if not isAuthenticated then return end
-
-	if isBindingMenuKey then
-		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
-			Config.MenuToggleKey = input.KeyCode
-			isBindingMenuKey = false
-			if menuBindBtn then
-				menuBindBtn.Text = "Menu Keybind: [" .. Config.MenuToggleKey.Name .. "]"
-			end
-			if StatusLabel then
-				StatusLabel.Text = "Status: Keybind -> " .. Config.MenuToggleKey.Name
-			end
-		end
+-- ============================================================================
+-- ЛОГИКА ЭКИПИРОВКИ АКСЕССУАРОВ ПО ID
+-- ============================================================================
+local function attachAccessoryLocal(assetId: number)
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not character or not humanoid then
+		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+		statusLabel.Text = "Статус: персонаж не загружен"
 		return
 	end
 
-	if not gp then
-		if input.KeyCode == Config.MenuToggleKey then
-			setMenuMinimized(MainFrame.Visible)
-		end
-		if Config.MacroEnabled and input.KeyCode == Config.MacroKey then
-			Config.MacroHolding = true
-		end
-	end
-end)
+	statusLabel.TextColor3 = THEME.BrightOrange
+	statusLabel.Text = "Статус: загрузка ID " .. tostring(assetId) .. "..."
 
--- Боковая навигация
-local SideBar = Instance.new("Frame")
-SideBar.Size = UDim2.new(0, 175, 1, -60)
-SideBar.Position = UDim2.fromOffset(10, 56)
-SideBar.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
-SideBar.BorderSizePixel = 0
-SideBar.Parent = MainFrame
-
-local SideCorner = Instance.new("UICorner")
-SideCorner.CornerRadius = UDim.new(0, 8)
-SideCorner.Parent = SideBar
-
-local SideLayout = Instance.new("UIListLayout")
-SideLayout.Padding = UDim.new(0, 8)
-SideLayout.Parent = SideBar
-
-local SidePad = Instance.new("UIPadding")
-SidePad.PaddingTop = UDim.new(0, 10)
-SidePad.PaddingLeft = UDim.new(0, 10)
-SidePad.PaddingRight = UDim.new(0, 10)
-SidePad.Parent = SideBar
-
-local StatusLabel = Instance.new("TextLabel")
-StatusLabel.Size = UDim2.new(1, -20, 0, 24)
-StatusLabel.Position = UDim2.new(0, 10, 1, -30)
-StatusLabel.BackgroundTransparency = 1
-StatusLabel.Text = "Status: Active // Xeno"
-StatusLabel.TextColor3 = Color3.fromRGB(145, 150, 160)
-StatusLabel.Font = Enum.Font.FredokaOne
-StatusLabel.TextSize = 11
-StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
-StatusLabel.Parent = SideBar
-
--- Правая панель контента
-local ContentCard = Instance.new("Frame")
-ContentCard.Size = UDim2.new(1, -202, 1, -60)
-ContentCard.Position = UDim2.fromOffset(192, 56)
-ContentCard.BackgroundColor3 = Color3.fromRGB(18, 19, 24)
-ContentCard.BorderSizePixel = 0
-ContentCard.Parent = MainFrame
-
-local ContentCorner = Instance.new("UICorner")
-ContentCorner.CornerRadius = UDim.new(0, 8)
-ContentCorner.Parent = ContentCard
-
-local ContentStroke = Instance.new("UIStroke")
-ContentStroke.Color = Color3.fromRGB(255, 110, 15)
-ContentStroke.Thickness = 1
-ContentStroke.Transparency = 0.65
-ContentStroke.Parent = ContentCard
-
-local SectionHeader = Instance.new("Frame")
-SectionHeader.Size = UDim2.new(1, 0, 0, 42)
-SectionHeader.BackgroundTransparency = 1
-SectionHeader.Parent = ContentCard
-
-local SectionTitle = Instance.new("TextLabel")
-SectionTitle.Size = UDim2.new(1, -170, 1, 0)
-SectionTitle.Position = UDim2.fromOffset(14, 0)
-SectionTitle.BackgroundTransparency = 1
-SectionTitle.Text = "COMBAT MODULE // AKIVORA ENGINE"
-SectionTitle.TextColor3 = Color3.fromRGB(245, 245, 248)
-SectionTitle.Font = Enum.Font.FredokaOne
-SectionTitle.TextSize = 13
-SectionTitle.TextXAlignment = Enum.TextXAlignment.Left
-SectionTitle.Parent = SectionHeader
-
-local ModulePill = Instance.new("TextLabel")
-ModulePill.Size = UDim2.fromOffset(132, 24)
-ModulePill.Position = UDim2.new(1, -146, 0.5, -12)
-ModulePill.BackgroundColor3 = Color3.fromRGB(28, 30, 36)
-ModulePill.Text = "MODULE: ONLINE"
-ModulePill.TextColor3 = Color3.fromRGB(210, 215, 222)
-ModulePill.Font = Enum.Font.FredokaOne
-ModulePill.TextSize = 10
-ModulePill.Parent = SectionHeader
-
-local PillCorner = Instance.new("UICorner")
-PillCorner.CornerRadius = UDim.new(0, 6)
-PillCorner.Parent = ModulePill
-
-local pages = {}
-local tabButtons = {}
-
-local function createPage(name)
-	local page = Instance.new("ScrollingFrame")
-	page.Name = name .. "Page"
-	page.Size = UDim2.new(1, -24, 1, -50)
-	page.Position = UDim2.fromOffset(12, 44)
-	page.BackgroundTransparency = 1
-	page.ScrollBarThickness = 4
-	page.ScrollBarImageColor3 = Color3.fromRGB(255, 115, 0)
-	page.CanvasSize = UDim2.fromOffset(0, 0)
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.Visible = false
-	page.Parent = ContentCard
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 10)
-	layout.Parent = page
-
-	pages[name] = page
-	return page
-end
-
-local function selectTab(name)
-	for tabName, page in pairs(pages) do
-		page.Visible = (tabName == name)
-	end
-	for tabName, btn in pairs(tabButtons) do
-		local active = (tabName == name)
-		btn.BackgroundColor3 = active and Color3.fromRGB(255, 110, 15) or Color3.fromRGB(23, 24, 29)
-		btn.TextColor3 = active and Color3.fromRGB(15, 15, 18) or Color3.fromRGB(235, 235, 240)
-	end
-	SectionTitle.Text = string.upper(name) .. " MODULE // AKIVORA ENGINE"
-end
-
-local function addTabButton(name)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 38)
-	btn.BackgroundColor3 = Color3.fromRGB(23, 24, 29)
-	btn.Text = "  " .. name
-	btn.TextColor3 = Color3.fromRGB(235, 235, 240)
-	btn.Font = Enum.Font.FredokaOne
-	btn.TextSize = 13
-	btn.TextXAlignment = Enum.TextXAlignment.Left
-	btn.Parent = SideBar
-
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 7)
-	c.Parent = btn
-
-	tabButtons[name] = btn
-	btn.MouseButton1Click:Connect(function()
-		selectTab(name)
-	end)
-end
-
--- Карточка-переключатель
-local function addToggleCard(page, titleText, descText, initial, callback)
-	local state = initial
-
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 56)
-	card.BackgroundColor3 = Color3.fromRGB(23, 24, 30)
-	card.BorderSizePixel = 0
-	card.Parent = page
-
-	local cc = Instance.new("UICorner")
-	cc.CornerRadius = UDim.new(0, 8)
-	cc.Parent = card
-
-	local cs = Instance.new("UIStroke")
-	cs.Color = Color3.fromRGB(255, 110, 15)
-	cs.Thickness = 1
-	cs.Transparency = state and 0.25 or 0.72
-	cs.Parent = card
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -155, 0, 22)
-	lbl.Position = UDim2.fromOffset(14, 8)
-	lbl.BackgroundTransparency = 1
-	lbl.Text = titleText
-	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
-	lbl.Font = Enum.Font.FredokaOne
-	lbl.TextSize = 14
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = card
-
-	local desc = Instance.new("TextLabel")
-	desc.Size = UDim2.new(1, -155, 0, 18)
-	desc.Position = UDim2.fromOffset(14, 30)
-	desc.BackgroundTransparency = 1
-	desc.Text = descText
-	desc.TextColor3 = Color3.fromRGB(150, 155, 165)
-	desc.Font = Enum.Font.FredokaOne
-	desc.TextSize = 11
-	desc.TextXAlignment = Enum.TextXAlignment.Left
-	desc.Parent = card
-
-	local stateLabel = Instance.new("TextLabel")
-	stateLabel.Size = UDim2.fromOffset(72, 24)
-	stateLabel.Position = UDim2.new(1, -134, 0.5, -12)
-	stateLabel.BackgroundTransparency = 1
-	stateLabel.Font = Enum.Font.FredokaOne
-	stateLabel.TextSize = 11
-	stateLabel.TextXAlignment = Enum.TextXAlignment.Right
-	stateLabel.Parent = card
-
-	local pillBtn = Instance.new("TextButton")
-	pillBtn.Size = UDim2.fromOffset(44, 24)
-	pillBtn.Position = UDim2.new(1, -54, 0.5, -12)
-	pillBtn.Text = ""
-	pillBtn.Parent = card
-
-	local pillCorner = Instance.new("UICorner")
-	pillCorner.CornerRadius = UDim.new(1, 0)
-	pillCorner.Parent = pillBtn
-
-	local knob = Instance.new("Frame")
-	knob.Size = UDim2.fromOffset(18, 18)
-	knob.Position = UDim2.fromOffset(3, 3)
-	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	knob.BorderSizePixel = 0
-	knob.Parent = pillBtn
-
-	local knobCorner = Instance.new("UICorner")
-	knobCorner.CornerRadius = UDim.new(1, 0)
-	knobCorner.Parent = knob
-
-	local function paint()
-		stateLabel.Text = state and "TOGGLE: ON" or "TOGGLE: OFF"
-		stateLabel.TextColor3 = state and Color3.fromRGB(255, 130, 25) or Color3.fromRGB(145, 150, 160)
-		pillBtn.BackgroundColor3 = state and Color3.fromRGB(255, 110, 15) or Color3.fromRGB(52, 55, 65)
-		knob.Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
-		cs.Transparency = state and 0.25 or 0.72
-	end
-	paint()
-
-	pillBtn.MouseButton1Click:Connect(function()
-		state = not state
-		paint()
-		callback(state)
+	local ok, loaded = pcall(function()
+		return InsertService:LoadLocalAsset(assetId)
 	end)
 
-	return function(newState)
-		state = newState
-		paint()
-	end
-end
-
-local function addActionButton(page, text, callback)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 36)
-	btn.BackgroundColor3 = Color3.fromRGB(255, 110, 15)
-	btn.Text = text
-	btn.TextColor3 = Color3.fromRGB(14, 14, 17)
-	btn.Font = Enum.Font.FredokaOne
-	btn.TextSize = 12
-	btn.Parent = page
-
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 7)
-	c.Parent = btn
-
-	btn.MouseButton1Click:Connect(callback)
-	return btn
-end
-
-local function addInputBox(page, placeholder, buttonText, onSubmit)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
-	row.BackgroundTransparency = 1
-	row.Parent = page
-
-	local box = Instance.new("TextBox")
-	box.Size = UDim2.new(1, -114, 1, 0)
-	box.BackgroundColor3 = Color3.fromRGB(24, 25, 31)
-	box.PlaceholderText = placeholder
-	box.Text = ""
-	box.TextColor3 = Color3.fromRGB(255, 255, 255)
-	box.PlaceholderColor3 = Color3.fromRGB(140, 145, 155)
-	box.Font = Enum.Font.FredokaOne
-	box.TextSize = 12
-	box.Parent = row
-
-	local bc = Instance.new("UICorner")
-	bc.CornerRadius = UDim.new(0, 7)
-	bc.Parent = box
-
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(104, 38)
-	btn.Position = UDim2.new(1, -104, 0, 0)
-	btn.BackgroundColor3 = Color3.fromRGB(255, 110, 15)
-	btn.Text = buttonText
-	btn.TextColor3 = Color3.fromRGB(14, 14, 17)
-	btn.Font = Enum.Font.FredokaOne
-	btn.TextSize = 12
-	btn.Parent = row
-
-	local btnc = Instance.new("UICorner")
-	btnc.CornerRadius = UDim.new(0, 7)
-	btnc.Parent = btn
-
-	btn.MouseButton1Click:Connect(function()
-		onSubmit(box.Text)
-	end)
-end
-
--- Вкладка Combat
-local combatPage = createPage("Combat")
-addTabButton("Combat")
-
-addToggleCard(combatPage, "Auto Parry", "Triggers only when ball aims at you", Config.AutoParry, function(v)
-	Config.AutoParry = v
-end)
-
-addToggleCard(combatPage, "Spam Parry / Auto-Spam", "Rapid close-range clash deflector", Config.SpamParry, function(v)
-	Config.SpamParry = v
-end)
-
-addToggleCard(combatPage, "Trigger Bot", "Aim-vector centered ball deflector", Config.TriggerBot, function(v)
-	Config.TriggerBot = v
-end)
-
-addToggleCard(combatPage, "Macro 200 CPS", "High-frequency click buffer, Hold [E]", Config.MacroEnabled, function(v)
-	Config.MacroEnabled = v
-end)
-
-menuBindBtn = addActionButton(combatPage, "Menu Keybind: [" .. Config.MenuToggleKey.Name .. "] (Click to set)", function()
-	if isBindingMenuKey then return end
-	isBindingMenuKey = true
-	menuBindBtn.Text = "Press any key..."
-end)
-
--- Вкладка Visuals
-local visualsPage = createPage("Visuals")
-addTabButton("Visuals")
-
-addToggleCard(visualsPage, "Ball ESP", "Neon highlight with ball speed & distance", Config.BallESP, function(v)
-	Config.BallESP = v
-end)
-
-addToggleCard(visualsPage, "Player ESP", "Neon player outline & distance tag", Config.PlayerESP, function(v)
-	Config.PlayerESP = v
-end)
-
-addToggleCard(visualsPage, "Neon Trails", "Glowing player motion trail", Config.NeonTrails, function(v)
-	Config.NeonTrails = v
-	applyTrails()
-end)
-
-addActionButton(visualsPage, "Trail Style: Neon Orange", function()
-	Config.TrailStyle = "NeonOrange"
-	applyTrails()
-end)
-
-addActionButton(visualsPage, "Trail Style: Hearts", function()
-	Config.TrailStyle = "Hearts"
-	applyTrails()
-end)
-
-addActionButton(visualsPage, "Trail Style: Flame", function()
-	Config.TrailStyle = "Flame"
-	applyTrails()
-end)
-
-local setSenseiHatUI = addToggleCard(visualsPage, "Neon Sensei Hat", "Client-side neon sensei hat", Config.SenseiHat, function(v)
-	Config.SenseiHat = v
-	refreshAccessories()
-end)
-
-local setDemonHornsUI = addToggleCard(visualsPage, "Neon Demon Horns", "Glowing red demon horns", Config.DemonHorns, function(v)
-	Config.DemonHorns = v
-	refreshAccessories()
-end)
-
-local setGoldenHaloUI = addToggleCard(visualsPage, "Golden Halo", "Glowing golden halo ring", Config.GoldenHalo, function(v)
-	Config.GoldenHalo = v
-	refreshAccessories()
-end)
-
-addInputBox(visualsPage, "Accessory Asset ID...", "Equip ID", function(txt)
-	local _, msg = equipClientAccessoryById(txt)
-	StatusLabel.Text = "Status: " .. msg
-end)
-
-addActionButton(visualsPage, "Clear All Accessories (Снять аксессуары)", function()
-	Config.SenseiHat = false
-	Config.DemonHorns = false
-	Config.GoldenHalo = false
-	setSenseiHatUI(false)
-	setDemonHornsUI(false)
-	setGoldenHaloUI(false)
-	clearAllAccessories()
-	StatusLabel.Text = "Status: Accessories Cleared"
-end)
-
-addActionButton(visualsPage, "FOV Cycle: 70 / 90 / 110", function()
-	if Config.FOV == 70 then
-		Config.FOV = 90
-	elseif Config.FOV == 90 then
-		Config.FOV = 110
-	else
-		Config.FOV = 70
-	end
-end)
-
-addToggleCard(visualsPage, "Parry Radius Circle", "Ground ring showing parry zone", Config.ShowParryCircle, function(v)
-	Config.ShowParryCircle = v
-end)
-
-addActionButton(visualsPage, "Circle Color: Orange / Red / Gold", function()
-	if Config.ParryCircleColor == Color3.fromRGB(255, 115, 0) then
-		Config.ParryCircleColor = Color3.fromRGB(255, 35, 35)
-	elseif Config.ParryCircleColor == Color3.fromRGB(255, 35, 35) then
-		Config.ParryCircleColor = Color3.fromRGB(255, 205, 30)
-	else
-		Config.ParryCircleColor = Color3.fromRGB(255, 115, 0)
-	end
-end)
-
-for _, skyName in ipairs({ "Default", "TokyoGhoul", "AngelNextDoor", "Dollars", "BlackSky", "BloodRed" }) do
-	addActionButton(visualsPage, "Sky Preset: " .. skyName, function()
-		applySkyPreset(skyName)
-	end)
-end
-
--- Вкладка FPS
-local fpsPage = createPage("FPS")
-addTabButton("FPS")
-
-addToggleCard(fpsPage, "Potato Graphics", "Low quality textures & smooth plastic", Config.PotatoGraphics, function(v)
-	Config.PotatoGraphics = v
-	applyFPSOptimizations()
-end)
-
-addToggleCard(fpsPage, "Remove Effects", "Disable particles & post effects", Config.RemoveEffects, function(v)
-	Config.RemoveEffects = v
-	applyFPSOptimizations()
-end)
-
--- Вкладка Sound
-local soundPage = createPage("Sound")
-addTabButton("Sound")
-
-addToggleCard(soundPage, "Parry Sound FX", "Play sound on parry trigger", Config.SoundEnabled, function(v)
-	Config.SoundEnabled = v
-end)
-
-local soundNames = {
-	SwordParry = "Sound: Sword Parry",
-	Quack = "Sound: Quack",
-	Mellstroy1 = "Sound: Mellstroy Meme #1",
-	Mellstroy2 = "Sound: Mellstroy Meme #2",
-	Mellstroy3 = "Sound: Mellstroy Meme #3"
-}
-
-for key, label in pairs(soundNames) do
-	addActionButton(soundPage, label, function()
-		Config.SelectedSound = key
-		Config.SoundEnabled = true
-		playCustomSound(key)
-	end)
-end
-
--- Проверка ключа доступа
-local function verifyKey(enteredKey)
-	local cleaned = tostring(enteredKey or ""):gsub("^%s*(.-)%s*$", "%1")
-	if cleaned == REQUIRED_KEY then
-		isAuthenticated = true
-		KeyStatus.Text = "Status: Key Accepted"
-		KeyStatus.TextColor3 = Color3.fromRGB(80, 235, 120)
-
-		KeyFrame.Visible = false
-		RestoreSquare.Visible = false
-		MainFrame.Visible = true
-
-		pcall(refreshAccessories)
-		pcall(applyFPSOptimizations)
-	else
-		isAuthenticated = false
-		KeyStatus.Text = "Status: Invalid Key"
-		KeyStatus.TextColor3 = Color3.fromRGB(255, 70, 70)
-	end
-end
-
-SubmitKeyBtn.MouseButton1Click:Connect(function()
-	verifyKey(KeyInput.Text)
-end)
-
-KeyInput.FocusLost:Connect(function(enterPressed)
-	if enterPressed then
-		verifyKey(KeyInput.Text)
-	end
-end)
-
--- Основной цикл с оптимизацией нагрузки
-local gradOffset = 0
-
-RunService.RenderStepped:Connect(function(dt)
-	if not isAuthenticated then
-		parryCirclePart.Transparency = 1
-		ballHighlight.Enabled = false
-		ballBillboard.Enabled = false
-		if KeyFrame and KeyFrame.Visible then
-			gradOffset = (gradOffset + dt * 0.45) % 1
-			KeyGradient.Offset = Vector2.new(gradOffset - 0.5, 0)
-		end
-		return
-	end
-
-	if MainFrame and MainFrame.Visible then
-		gradOffset = (gradOffset + dt * 0.45) % 1
-		TitleGradient.Offset = Vector2.new(gradOffset - 0.5, 0)
-	end
-
-	if Camera and Camera.FieldOfView ~= Config.FOV then
-		Camera.FieldOfView = Config.FOV
-	end
-
-	if not hasAnyActiveCombatOrESP() then
-		parryCirclePart.Transparency = 1
-		ballHighlight.Enabled = false
-		ballBillboard.Enabled = false
-		if next(playerESPObjects) ~= nil then
-			for plr, _ in pairs(playerESPObjects) do
-				removePlayerESP(plr)
+	if ok and loaded then
+		if loaded:IsA("Accessory") then
+			humanoid:AddAccessory(loaded)
+			table.insert(state.equippedAccessories, loaded)
+			statusLabel.TextColor3 = THEME.Success
+			statusLabel.Text = "Статус: надето -> " .. loaded.Name
+			return
+		elseif loaded:IsA("Folder") or loaded:IsA("Model") then
+			local count = 0
+			for _, child in ipairs(loaded:GetDescendants()) do
+				if child:IsA("Accessory") then
+					humanoid:AddAccessory(child)
+					table.insert(state.equippedAccessories, child)
+					count += 1
+				end
+			end
+			loaded:Destroy()
+			if count > 0 then
+				statusLabel.TextColor3 = THEME.Success
+				statusLabel.Text = "Статус: надето аксессуаров: " .. tostring(count)
+				return
 			end
 		end
+		loaded:Destroy()
+	end
+
+	local descOk, descErr = pcall(function()
+		local desc = humanoid:GetAppliedDescription()
+		desc.HatAccessory = tostring(assetId)
+		humanoid:ApplyDescriptionClientServer(desc)
+	end)
+
+	if descOk then
+		statusLabel.TextColor3 = THEME.Success
+		statusLabel.Text = "Статус: применено через Description (" .. tostring(assetId) .. ")"
+	else
+		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+		statusLabel.Text = "Ошибка ID (" .. tostring(descErr or ok) .. ")"
+	end
+end
+
+equipBtn.MouseButton1Click:Connect(function()
+	local cleaned = string.match(idBox.Text, "%d+")
+	local assetId = cleaned and tonumber(cleaned) or nil
+	if not assetId or assetId <= 0 then
+		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+		statusLabel.Text = "Статус: введите корректный числовой ID"
 		return
 	end
-
-	if Config.PlayerESP then
-		updatePlayerESP()
-	elseif next(playerESPObjects) ~= nil then
-		for plr, _ in pairs(playerESPObjects) do
-			removePlayerESP(plr)
-		end
-	end
-
-	local hrp = getHRP()
-	if not hrp then
-		parryCirclePart.Transparency = 1
-		return
-	end
-
-	local ball = findBall()
-	local dynamicRadius = Config.ParryBaseRadius
-
-	if ball then
-		local vel = ball.AssemblyLinearVelocity
-		if vel.Magnitude < 1 then
-			vel = ball.Velocity
-		end
-		local speed = vel.Magnitude
-		dynamicRadius = math.clamp(Config.ParryBaseRadius + speed * Config.ParrySpeedMultiplier, Config.ParryBaseRadius, 65)
-
-		local toPlayer = hrp.Position - ball.Position
-		local dist = toPlayer.Magnitude
-
-		if Config.BallESP then
-			ballHighlight.Adornee = (ball.Parent and ball.Parent:IsA("Model")) and ball.Parent or ball
-			ballHighlight.Enabled = true
-			ballBillboard.Adornee = ball
-			ballBillboard.Enabled = true
-			ballInfoLabel.Text = string.format("BALL | %d SPD | %dm", math.floor(speed), math.floor(dist))
-		else
-			ballHighlight.Enabled = false
-			ballBillboard.Enabled = false
-		end
-
-		if Config.AutoParry and isBallAimedAtLocalPlayer(ball, hrp) and dist <= dynamicRadius then
-			triggerParry()
-		end
-
-		if Config.SpamParry and dist <= Config.SpamRadius and speed >= Config.SpamSpeedThreshold then
-			triggerSpamParry()
-		end
-
-		if Config.TriggerBot and dist <= Config.TriggerRadius then
-			local lookDir = Camera.CFrame.LookVector
-			local aimDot = lookDir:Dot((ball.Position - Camera.CFrame.Position).Unit)
-			if aimDot > 0.85 then
-				triggerParry()
-			end
-		end
-	else
-		ballHighlight.Enabled = false
-		ballBillboard.Enabled = false
-	end
-
-	if Config.ShowParryCircle then
-		parryCirclePart.Transparency = 0.65
-		parryCirclePart.Color = Config.ParryCircleColor
-		local diam = dynamicRadius * 2
-		parryCirclePart.Size = Vector3.new(0.15, diam, diam)
-		parryCirclePart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 2.6, hrp.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
-	else
-		parryCirclePart.Transparency = 1
-	end
+	attachAccessoryLocal(assetId)
 end)
 
-selectTab("Combat")
+localPlayer.CharacterAdded:Connect(function()
+	table.clear(state.equippedAccessories)
+	lastParriedBall = nil
+	state.macroHolding = false
+	releaseMouse1()
+end)
