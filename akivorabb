@@ -1,4 +1,4 @@
--- Blade Ball by: Akivora (Xeno Compatible + Key System + Full Visuals & Combat)
+-- Blade Ball by: Akivora (Xeno Compatible + Key System + Full Hub)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -17,6 +17,8 @@ local isAuthenticated = false
 
 -- Конфигурация и состояние
 local Config = {
+	MenuToggleKey = Enum.KeyCode.RightShift,
+
 	AutoParry = false,
 	ParryBaseRadius = 16.5,
 	ParrySpeedMultiplier = 0.42,
@@ -134,23 +136,98 @@ local function getHumanoid()
 	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
+local cachedBall = nil
+local lastBallScan = 0
+
 local function findBall()
+	if cachedBall and cachedBall.Parent and cachedBall:IsDescendantOf(Workspace) then
+		return cachedBall
+	end
+
+	local now = os.clock()
+	if now - lastBallScan < 0.15 then
+		return nil
+	end
+	lastBallScan = now
+
 	local ballsFolder = Workspace:FindFirstChild("Balls")
 	if ballsFolder then
 		for _, obj in ipairs(ballsFolder:GetChildren()) do
 			if obj:IsA("BasePart") then
+				cachedBall = obj
 				return obj
 			elseif obj:IsA("Model") and obj.PrimaryPart then
+				cachedBall = obj.PrimaryPart
 				return obj.PrimaryPart
 			end
 		end
 	end
+
 	for _, obj in ipairs(Workspace:GetDescendants()) do
 		if obj:IsA("BasePart") and (obj.Name:lower():find("ball") or obj:GetAttribute("realBall") == true) then
+			cachedBall = obj
 			return obj
 		end
 	end
+
 	return nil
+end
+
+local function isBallAimedAtLocalPlayer(ball, hrp)
+	if not ball or not hrp then return false end
+
+	local char = hrp.Parent
+	local vel = ball.AssemblyLinearVelocity
+	local toPlayer = hrp.Position - ball.Position
+	local dist = toPlayer.Magnitude
+
+	if vel.Magnitude < 5 or dist < 0.01 then
+		return false
+	end
+
+	local containers = { ball }
+	if ball.Parent then
+		table.insert(containers, ball.Parent)
+	end
+
+	for _, container in ipairs(containers) do
+		local hl = container:FindFirstChildOfClass("Highlight")
+		if hl and hl.Enabled and hl.Adornee == char then
+			return true
+		end
+
+		for _, child in ipairs(container:GetChildren()) do
+			if child:IsA("ObjectValue") and child.Value then
+				if child.Value == char or child.Value == hrp or child.Value == LocalPlayer then
+					return true
+				end
+			end
+		end
+
+		for attrName, attrVal in pairs(container:GetAttributes()) do
+			local lowerName = tostring(attrName):lower()
+			if lowerName:find("target") or lowerName:find("aim") or lowerName:find("player") then
+				if attrVal == LocalPlayer.Name or (char and attrVal == char.Name) or attrVal == LocalPlayer.UserId then
+					return true
+				end
+			end
+		end
+	end
+
+	local dirToPlayer = toPlayer.Unit
+	local aimDot = vel.Unit:Dot(dirToPlayer)
+	local nextDist = (hrp.Position - (ball.Position + vel * 0.03)).Magnitude
+
+	return aimDot > 0.85 and nextDist < dist
+end
+
+local function hasAnyActiveCombatOrESP()
+	return Config.AutoParry
+		or Config.SpamParry
+		or Config.TriggerBot
+		or Config.BallESP
+		or Config.PlayerESP
+		or Config.ShowParryCircle
 end
 
 -- Звуковой модуль
@@ -597,13 +674,6 @@ local function applyFPSOptimizations()
 end
 
 -- Макро 200 CPS при зажатии клавиши
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed or not isAuthenticated then return end
-	if Config.MacroEnabled and input.KeyCode == Config.MacroKey then
-		Config.MacroHolding = true
-	end
-end)
-
 UserInputService.InputEnded:Connect(function(input)
 	if input.KeyCode == Config.MacroKey then
 		Config.MacroHolding = false
@@ -621,81 +691,6 @@ task.spawn(function()
 		else
 			task.wait(0.02)
 		end
-	end
-end)
-
--- Основной цикл Auto Parry, Spam Parry, Trigger Bot, ESP, FOV и круга радиуса
-RunService.RenderStepped:Connect(function()
-	if not isAuthenticated then
-		parryCirclePart.Transparency = 1
-		ballHighlight.Enabled = false
-		ballBillboard.Enabled = false
-		return
-	end
-
-	if Camera then
-		Camera.FieldOfView = Config.FOV
-	end
-
-	updatePlayerESP()
-
-	local hrp = getHRP()
-	if not hrp then
-		parryCirclePart.Transparency = 1
-		return
-	end
-
-	local ball = findBall()
-	local dynamicRadius = Config.ParryBaseRadius
-
-	if ball then
-		local speed = ball.AssemblyLinearVelocity.Magnitude
-		dynamicRadius = math.clamp(Config.ParryBaseRadius + speed * Config.ParrySpeedMultiplier, Config.ParryBaseRadius, 55)
-
-		local toPlayer = hrp.Position - ball.Position
-		local dist = toPlayer.Magnitude
-
-		if Config.BallESP then
-			ballHighlight.Adornee = (ball.Parent and ball.Parent:IsA("Model")) and ball.Parent or ball
-			ballHighlight.Enabled = true
-			ballBillboard.Adornee = ball
-			ballBillboard.Enabled = true
-			ballInfoLabel.Text = string.format("BALL | %d SPD | %dm", math.floor(speed), math.floor(dist))
-		else
-			ballHighlight.Enabled = false
-			ballBillboard.Enabled = false
-		end
-
-		local movingToward = speed > 5 and ball.AssemblyLinearVelocity.Unit:Dot(toPlayer.Unit) > 0.35
-
-		if Config.AutoParry and movingToward and dist <= dynamicRadius then
-			triggerParry()
-		end
-
-		if Config.SpamParry and dist <= Config.SpamRadius and speed >= Config.SpamSpeedThreshold then
-			triggerSpamParry()
-		end
-
-		if Config.TriggerBot and dist <= Config.TriggerRadius then
-			local lookDir = Camera.CFrame.LookVector
-			local aimDot = lookDir:Dot((ball.Position - Camera.CFrame.Position).Unit)
-			if aimDot > 0.94 then
-				triggerParry()
-			end
-		end
-	else
-		ballHighlight.Enabled = false
-		ballBillboard.Enabled = false
-	end
-
-	if Config.ShowParryCircle then
-		parryCirclePart.Transparency = 0.65
-		parryCirclePart.Color = Config.ParryCircleColor
-		local diam = dynamicRadius * 2
-		parryCirclePart.Size = Vector3.new(0.15, diam, diam)
-		parryCirclePart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 2.6, hrp.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
-	else
-		parryCirclePart.Transparency = 1
 	end
 end)
 
@@ -837,6 +832,28 @@ MainStroke.Color = Color3.fromRGB(255, 110, 15)
 MainStroke.Thickness = 2
 MainStroke.Parent = MainFrame
 
+-- Маленький квадратик для возврата меню при сворачивании
+local RestoreSquare = Instance.new("TextButton")
+RestoreSquare.Name = "RestoreSquare"
+RestoreSquare.Size = UDim2.fromOffset(42, 42)
+RestoreSquare.Position = UDim2.new(0.5, -21, 0.5, -21)
+RestoreSquare.BackgroundColor3 = Color3.fromRGB(16, 17, 21)
+RestoreSquare.Text = "AK"
+RestoreSquare.TextColor3 = Color3.fromRGB(255, 115, 0)
+RestoreSquare.Font = Enum.Font.Arcade
+RestoreSquare.TextSize = 15
+RestoreSquare.Visible = false
+RestoreSquare.Parent = ScreenGui
+
+local RestoreCorner = Instance.new("UICorner")
+RestoreCorner.CornerRadius = UDim.new(0, 8)
+RestoreCorner.Parent = RestoreSquare
+
+local RestoreStroke = Instance.new("UIStroke")
+RestoreStroke.Color = Color3.fromRGB(255, 110, 15)
+RestoreStroke.Thickness = 2
+RestoreStroke.Parent = RestoreSquare
+
 local function makeDraggable(frame)
 	local dragging, dragStart, startPos = false, nil, nil
 	frame.InputBegan:Connect(function(input)
@@ -861,6 +878,7 @@ end
 
 makeDraggable(KeyFrame)
 makeDraggable(MainFrame)
+makeDraggable(RestoreSquare)
 
 -- Верхняя панель
 local TopBar = Instance.new("Frame")
@@ -946,21 +964,51 @@ local CloseCorner = Instance.new("UICorner")
 CloseCorner.CornerRadius = UDim.new(0, 6)
 CloseCorner.Parent = CloseBtn
 
+local function setMenuMinimized(minimized)
+	if not isAuthenticated then return end
+	MainFrame.Visible = not minimized
+	RestoreSquare.Visible = minimized
+end
+
 MinBtn.MouseButton1Click:Connect(function()
-	if isAuthenticated then
-		MainFrame.Visible = false
-	end
+	setMenuMinimized(true)
 end)
 
 CloseBtn.MouseButton1Click:Connect(function()
-	if isAuthenticated then
-		MainFrame.Visible = not MainFrame.Visible
-	end
+	setMenuMinimized(true)
 end)
 
+RestoreSquare.MouseButton1Click:Connect(function()
+	setMenuMinimized(false)
+end)
+
+local isBindingMenuKey = false
+local menuBindBtn = nil
+
 UserInputService.InputBegan:Connect(function(input, gp)
-	if not gp and input.KeyCode == Enum.KeyCode.RightShift and isAuthenticated then
-		MainFrame.Visible = not MainFrame.Visible
+	if not isAuthenticated then return end
+
+	if isBindingMenuKey then
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+			Config.MenuToggleKey = input.KeyCode
+			isBindingMenuKey = false
+			if menuBindBtn then
+				menuBindBtn.Text = "Menu Keybind: [" .. Config.MenuToggleKey.Name .. "]"
+			end
+			if StatusLabel then
+				StatusLabel.Text = "Status: Keybind -> " .. Config.MenuToggleKey.Name
+			end
+		end
+		return
+	end
+
+	if not gp then
+		if input.KeyCode == Config.MenuToggleKey then
+			setMenuMinimized(MainFrame.Visible)
+		end
+		if Config.MacroEnabled and input.KeyCode == Config.MacroKey then
+			Config.MacroHolding = true
+		end
 	end
 end)
 
@@ -1170,7 +1218,8 @@ local function addToggleCard(page, titleText, descText, initial, callback)
 	knob.BorderSizePixel = 0
 	knob.Parent = pillBtn
 
-	local knobCorner = Instance.new("UICorner")
+	local knobCorner = Instance.new("UICradient")
+	knobCorner = Instance.new("UICorner")
 	knobCorner.CornerRadius = UDim.new(1, 0)
 	knobCorner.Parent = knob
 
@@ -1210,6 +1259,7 @@ local function addActionButton(page, text, callback)
 	c.Parent = btn
 
 	btn.MouseButton1Click:Connect(callback)
+	return btn
 end
 
 local function addInputBox(page, placeholder, buttonText, onSubmit)
@@ -1256,7 +1306,7 @@ end
 local combatPage = createPage("Combat")
 addTabButton("Combat")
 
-addToggleCard(combatPage, "Auto Parry", "Dynamic distance & velocity tracking", Config.AutoParry, function(v)
+addToggleCard(combatPage, "Auto Parry", "Triggers only when ball aims at you", Config.AutoParry, function(v)
 	Config.AutoParry = v
 end)
 
@@ -1270,6 +1320,12 @@ end)
 
 addToggleCard(combatPage, "Macro 200 CPS", "High-frequency click buffer, Hold [E]", Config.MacroEnabled, function(v)
 	Config.MacroEnabled = v
+end)
+
+menuBindBtn = addActionButton(combatPage, "Menu Keybind: [" .. Config.MenuToggleKey.Name .. "] (Click to set)", function()
+	if isBindingMenuKey then return end
+	isBindingMenuKey = true
+	menuBindBtn.Text = "Press any key..."
 end)
 
 -- Вкладка Visuals
@@ -1413,6 +1469,7 @@ local function verifyKey(enteredKey)
 		task.wait(0.2)
 		KeyFrame.Visible = false
 		MainFrame.Visible = true
+		RestoreSquare.Visible = false
 		refreshAccessories()
 		applyFPSOptimizations()
 	else
@@ -1432,13 +1489,106 @@ KeyInput.FocusLost:Connect(function(enterPressed)
 	end
 end)
 
--- Анимация переливающегося градиента заголовка
+-- Основной цикл с оптимизацией нагрузки
 local gradOffset = 0
+
 RunService.RenderStepped:Connect(function(dt)
-	gradOffset = (gradOffset + dt * 0.45) % 1
-	local offsetVec = Vector2.new(gradOffset - 0.5, 0)
-	TitleGradient.Offset = offsetVec
-	KeyGradient.Offset = offsetVec
+	if not isAuthenticated then
+		parryCirclePart.Transparency = 1
+		ballHighlight.Enabled = false
+		ballBillboard.Enabled = false
+		if KeyFrame and KeyFrame.Visible then
+			gradOffset = (gradOffset + dt * 0.45) % 1
+			KeyGradient.Offset = Vector2.new(gradOffset - 0.5, 0)
+		end
+		return
+	end
+
+	if MainFrame and MainFrame.Visible then
+		gradOffset = (gradOffset + dt * 0.45) % 1
+		TitleGradient.Offset = Vector2.new(gradOffset - 0.5, 0)
+	end
+
+	if Camera and Camera.FieldOfView ~= Config.FOV then
+		Camera.FieldOfView = Config.FOV
+	end
+
+	if not hasAnyActiveCombatOrESP() then
+		parryCirclePart.Transparency = 1
+		ballHighlight.Enabled = false
+		ballBillboard.Enabled = false
+		if next(playerESPObjects) ~= nil then
+			for plr, _ in pairs(playerESPObjects) do
+				removePlayerESP(plr)
+			end
+		end
+		return
+	end
+
+	if Config.PlayerESP then
+		updatePlayerESP()
+	elseif next(playerESPObjects) ~= nil then
+		for plr, _ in pairs(playerESPObjects) do
+			removePlayerESP(plr)
+		end
+	end
+
+	local hrp = getHRP()
+	if not hrp then
+		parryCirclePart.Transparency = 1
+		return
+	end
+
+	local ball = findBall()
+	local dynamicRadius = Config.ParryBaseRadius
+
+	if ball then
+		local speed = ball.AssemblyLinearVelocity.Magnitude
+		dynamicRadius = math.clamp(Config.ParryBaseRadius + speed * Config.ParrySpeedMultiplier, Config.ParryBaseRadius, 55)
+
+		local toPlayer = hrp.Position - ball.Position
+		local dist = toPlayer.Magnitude
+
+		if Config.BallESP then
+			ballHighlight.Adornee = (ball.Parent and ball.Parent:IsA("Model")) and ball.Parent or ball
+			ballHighlight.Enabled = true
+			ballBillboard.Adornee = ball
+			ballBillboard.Enabled = true
+			ballInfoLabel.Text = string.format("BALL | %d SPD | %dm", math.floor(speed), math.floor(dist))
+		else
+			ballHighlight.Enabled = false
+			ballBillboard.Enabled = false
+		end
+
+		if Config.AutoParry and isBallAimedAtLocalPlayer(ball, hrp) and dist <= dynamicRadius then
+			triggerParry()
+		end
+
+		if Config.SpamParry and dist <= Config.SpamRadius and speed >= Config.SpamSpeedThreshold then
+			triggerSpamParry()
+		end
+
+		if Config.TriggerBot and dist <= Config.TriggerRadius then
+			local lookDir = Camera.CFrame.LookVector
+			local aimDot = lookDir:Dot((ball.Position - Camera.CFrame.Position).Unit)
+			if aimDot > 0.94 then
+				triggerParry()
+			end
+		end
+	else
+		ballHighlight.Enabled = false
+		ballBillboard.Enabled = false
+	end
+
+	if Config.ShowParryCircle then
+		parryCirclePart.Transparency = 0.65
+		parryCirclePart.Color = Config.ParryCircleColor
+		local diam = dynamicRadius * 2
+		parryCirclePart.Size = Vector3.new(0.15, diam, diam)
+		parryCirclePart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 2.6, hrp.Position.Z) * CFrame.Angles(0, 0, math.rad(90))
+	else
+		parryCirclePart.Transparency = 1
+	end
 end)
 
 selectTab("Combat")
