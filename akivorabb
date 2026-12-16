@@ -1,5 +1,3 @@
--- Премиальное меню (Оранжево-неоново-чёрный стиль) — Blade Ball / Xeno
-
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -10,13 +8,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local localPlayer = Players.LocalPlayer
+if not localPlayer then
+	return
+end
 
 local function getGuiParent()
-	local ok, hui = pcall(function()
-		return gethui and gethui() or nil
-	end)
-	if ok and typeof(hui) == "Instance" then
-		return hui
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and typeof(hui) == "Instance" then
+			return hui
+		end
 	end
 	return localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
 end
@@ -26,9 +27,11 @@ if not guiParent then
 	return
 end
 
-local existingGui = guiParent:FindFirstChild("NeonOrangeMenu")
-if existingGui then
-	existingGui:Destroy()
+local oldGui = guiParent:FindFirstChild("NeonOrangeMenu")
+if oldGui then
+	pcall(function()
+		oldGui:Destroy()
+	end)
 end
 
 local THEME = {
@@ -44,26 +47,23 @@ local THEME = {
 }
 
 local state = {
-	running = true,
+	active = true,
 	triggerEnabled = false,
 	fullSmashEnabled = false,
 	macroEnabled = false,
 	macroKey = Enum.KeyCode.F,
 	macroHolding = false,
 	isListeningKey = false,
-	minimized = false,
 	isEquipping = false,
-	equippedAccessories = {},
 }
 
--- Безопасный клик
-local lastClickTime = 0
-local function performClick(minDelay)
+local lastClick = 0
+local function clickOnce(minDelay)
 	local now = os.clock()
-	if now - lastClickTime < (minDelay or 0.02) then
+	if now - lastClick < (minDelay or 0.02) then
 		return
 	end
-	lastClickTime = now
+	lastClick = now
 
 	if typeof(mouse1click) == "function" then
 		pcall(mouse1click)
@@ -71,38 +71,37 @@ local function performClick(minDelay)
 	end
 
 	local cam = Workspace.CurrentCamera
-	local cx = cam and (cam.ViewportSize.X * 0.5) or 500
-	local cy = cam and (cam.ViewportSize.Y * 0.5) or 500
+	local x = cam and (cam.ViewportSize.X * 0.5) or 500
+	local y = cam and (cam.ViewportSize.Y * 0.5) or 500
 	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
 	end)
 end
 
--- Перетаскивание окна
-local function makeDraggable(dragHandle, targetFrame)
+local function makeDraggable(handle, frame)
 	local dragging = false
-	local dragStart = Vector3.zero
+	local startInput = Vector3.zero
 	local startPos = UDim2.new()
 
-	dragHandle.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging = true
-			dragStart = input.Position
-			startPos = targetFrame.Position
+			startInput = input.Position
+			startPos = frame.Position
 		end
 	end)
 
-	dragHandle.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	handle.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging = false
 		end
 	end)
 
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			targetFrame.Position = UDim2.new(
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local delta = input.Position - startInput
+			frame.Position = UDim2.new(
 				startPos.X.Scale,
 				startPos.X.Offset + delta.X,
 				startPos.Y.Scale,
@@ -112,60 +111,46 @@ local function makeDraggable(dragHandle, targetFrame)
 	end)
 end
 
-local function addCorner(parent, radius)
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = parent
-	return corner
+local function addCorner(parent, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = parent
 end
 
-local function addStroke(parent, color, thickness, transparency)
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = color
-	stroke.Thickness = thickness
-	stroke.Transparency = transparency or 0
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = parent
-	return stroke
+local function addStroke(parent, col, th, tr)
+	local s = Instance.new("UIStroke")
+	s.Color = col
+	s.Thickness = th
+	s.Transparency = tr or 0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
 end
 
--- GUI
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "NeonOrangeMenu"
 screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = guiParent
 
 screenGui.Destroying:Connect(function()
-	state.running = false
+	state.active = false
 	state.macroHolding = false
 end)
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.fromOffset(370, 440)
-mainFrame.Position = UDim2.new(0.5, -185, 0.5, -220)
+mainFrame.Size = UDim2.fromOffset(370, 420)
+mainFrame.Position = UDim2.new(0.5, -185, 0.5, -210)
 mainFrame.BackgroundColor3 = THEME.BgMain
 mainFrame.BorderSizePixel = 0
-mainFrame.ClipsDescendants = true
 mainFrame.Parent = screenGui
 addCorner(mainFrame, 14)
 addStroke(mainFrame, THEME.NeonOrange, 1.8, 0.15)
 
 local header = Instance.new("Frame")
-header.Name = "Header"
-header.Size = UDim2.new(1, 0, 0, 46)
+header.Size = UDim2.new(1, 0, 0, 44)
 header.BackgroundColor3 = THEME.BgCard
 header.BorderSizePixel = 0
 header.Parent = mainFrame
 addCorner(header, 14)
-
-local headerFix = Instance.new("Frame")
-headerFix.Size = UDim2.new(1, 0, 0, 14)
-headerFix.Position = UDim2.new(0, 0, 1, -14)
-headerFix.BackgroundColor3 = THEME.BgCard
-headerFix.BorderSizePixel = 0
-headerFix.Parent = header
 
 local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -90, 1, 0)
@@ -175,34 +160,29 @@ titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 15
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.TextColor3 = THEME.TextMain
-titleLabel.RichText = true
-titleLabel.Text = 'BLADE BALL <font color="#FF6A00">// XENO</font>'
+titleLabel.Text = "BLADE BALL // XENO"
 titleLabel.Parent = header
 
-local minimizeBtn = Instance.new("TextButton")
-minimizeBtn.Size = UDim2.fromOffset(28, 28)
-minimizeBtn.Position = UDim2.new(1, -38, 0.5, -14)
-minimizeBtn.BackgroundColor3 = THEME.BgInput
-minimizeBtn.Font = Enum.Font.GothamBold
-minimizeBtn.TextSize = 16
-minimizeBtn.TextColor3 = THEME.BrightOrange
-minimizeBtn.Text = "—"
-minimizeBtn.AutoButtonColor = false
-minimizeBtn.Parent = header
-addCorner(minimizeBtn, 7)
-addStroke(minimizeBtn, THEME.NeonOrange, 1, 0.4)
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(28, 28)
+minBtn.Position = UDim2.new(1, -38, 0.5, -14)
+minBtn.BackgroundColor3 = THEME.BgInput
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 16
+minBtn.TextColor3 = THEME.BrightOrange
+minBtn.Text = "-"
+minBtn.Parent = header
+addCorner(minBtn, 7)
 
 local miniSquare = Instance.new("TextButton")
-miniSquare.Name = "MiniSquare"
-miniSquare.Size = UDim2.fromOffset(52, 52)
-miniSquare.Position = UDim2.new(0.5, -26, 0.5, -26)
+miniSquare.Size = UDim2.fromOffset(50, 50)
+miniSquare.Position = UDim2.new(0.5, -25, 0.5, -25)
 miniSquare.BackgroundColor3 = THEME.BgMain
 miniSquare.Font = Enum.Font.GothamBold
 miniSquare.TextSize = 14
 miniSquare.TextColor3 = THEME.BrightOrange
 miniSquare.Text = "BB"
 miniSquare.Visible = false
-miniSquare.AutoButtonColor = false
 miniSquare.Parent = screenGui
 addCorner(miniSquare, 12)
 addStroke(miniSquare, THEME.NeonOrange, 2, 0.1)
@@ -210,250 +190,227 @@ addStroke(miniSquare, THEME.NeonOrange, 2, 0.1)
 makeDraggable(header, mainFrame)
 makeDraggable(miniSquare, miniSquare)
 
-local content = Instance.new("ScrollingFrame")
-content.Size = UDim2.new(1, -24, 1, -58)
-content.Position = UDim2.fromOffset(12, 52)
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -24, 1, -56)
+content.Position = UDim2.fromOffset(12, 50)
 content.BackgroundTransparency = 1
-content.ScrollBarThickness = 3
-content.ScrollBarImageColor3 = THEME.NeonOrange
-content.CanvasSize = UDim2.fromOffset(0, 380)
 content.Parent = mainFrame
 
-local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 10)
-listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Parent = content
-
-local function createCard(height, order)
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, height)
-	card.BackgroundColor3 = THEME.BgCard
-	card.BorderSizePixel = 0
-	card.LayoutOrder = order
-	card.Parent = content
-	addCorner(card, 11)
-	addStroke(card, THEME.NeonOrange, 1, 0.65)
-	return card
-end
-
-local function createToggle(parent, pos, initial, onChanged)
-	local active = initial
-	local track = Instance.new("TextButton")
-	track.Size = UDim2.fromOffset(46, 24)
-	track.Position = pos
-	track.BackgroundColor3 = active and THEME.NeonOrange or THEME.OffState
-	track.Text = ""
-	track.AutoButtonColor = false
-	track.Parent = parent
-	addCorner(track, 12)
-	addStroke(track, THEME.NeonOrange, 1, active and 0.1 or 0.7)
+local function makeToggle(parent, pos, onChange)
+	local on = false
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(46, 24)
+	btn.Position = pos
+	btn.BackgroundColor3 = THEME.OffState
+	btn.Text = ""
+	btn.Parent = parent
+	addCorner(btn, 12)
 
 	local knob = Instance.new("Frame")
 	knob.Size = UDim2.fromOffset(18, 18)
-	knob.Position = active and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3)
+	knob.Position = UDim2.fromOffset(3, 3)
 	knob.BackgroundColor3 = THEME.TextMain
 	knob.BorderSizePixel = 0
-	knob.Parent = track
+	knob.Parent = btn
 	addCorner(knob, 9)
 
-	local function refresh()
-		TweenService:Create(track, TweenInfo.new(0.16), {
-			BackgroundColor3 = active and THEME.NeonOrange or THEME.OffState,
+	btn.MouseButton1Click:Connect(function()
+		on = not on
+		TweenService:Create(btn, TweenInfo.new(0.15), {
+			BackgroundColor3 = on and THEME.NeonOrange or THEME.OffState,
 		}):Play()
-		TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = active and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3),
+		TweenService:Create(knob, TweenInfo.new(0.15), {
+			Position = on and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3),
 		}):Play()
-	end
-
-	track.MouseButton1Click:Connect(function()
-		active = not active
-		refresh()
-		onChanged(active)
+		onChange(on)
 	end)
-
-	return track
 end
 
 -- 1. ТРИГГЕР-БОТ + ПОЛНЫЙ РАЗНОС
-local triggerCard = createCard(124, 1)
+local trigCard = Instance.new("Frame")
+trigCard.Size = UDim2.new(1, 0, 0, 126)
+trigCard.Position = UDim2.fromOffset(0, 0)
+trigCard.BackgroundColor3 = THEME.BgCard
+trigCard.BorderSizePixel = 0
+trigCard.Parent = content
+addCorner(trigCard, 11)
+addStroke(trigCard, THEME.NeonOrange, 1, 0.65)
 
-local trigTitle = Instance.new("TextLabel")
-trigTitle.Size = UDim2.new(1, -70, 0, 22)
-trigTitle.Position = UDim2.fromOffset(12, 10)
-trigTitle.BackgroundTransparency = 1
-trigTitle.Font = Enum.Font.GothamBold
-trigTitle.TextSize = 14
-trigTitle.TextXAlignment = Enum.TextXAlignment.Left
-trigTitle.TextColor3 = THEME.TextMain
-trigTitle.Text = "Триггер-бот (Автоотбивание)"
-trigTitle.Parent = triggerCard
+local trigLbl = Instance.new("TextLabel")
+trigLbl.Size = UDim2.new(1, -70, 0, 22)
+trigLbl.Position = UDim2.fromOffset(12, 8)
+trigLbl.BackgroundTransparency = 1
+trigLbl.Font = Enum.Font.GothamBold
+trigLbl.TextSize = 14
+trigLbl.TextXAlignment = Enum.TextXAlignment.Left
+trigLbl.TextColor3 = THEME.TextMain
+trigLbl.Text = "Авто-парирование (Smart TTI)"
+trigLbl.Parent = trigCard
 
-local trigDesc = Instance.new("TextLabel")
-trigDesc.Size = UDim2.new(1, -70, 0, 32)
-trigDesc.Position = UDim2.fromOffset(12, 30)
-trigDesc.BackgroundTransparency = 1
-trigDesc.Font = Enum.Font.Gotham
-trigDesc.TextSize = 11
-trigDesc.TextWrapped = true
-trigDesc.TextXAlignment = Enum.TextXAlignment.Left
-trigDesc.TextYAlignment = Enum.TextYAlignment.Top
-trigDesc.TextColor3 = THEME.TextMuted
-trigDesc.Text = "Ранний расчёт скорости, вектора подлёта и пинга для отбивания с запасом."
-trigDesc.Parent = triggerCard
+local trigInfo = Instance.new("TextLabel")
+trigInfo.Size = UDim2.new(1, -70, 0, 24)
+trigInfo.Position = UDim2.fromOffset(12, 30)
+trigInfo.BackgroundTransparency = 1
+trigInfo.Font = Enum.Font.Gotham
+trigInfo.TextSize = 11
+trigInfo.TextXAlignment = Enum.TextXAlignment.Left
+trigInfo.TextColor3 = THEME.TextMuted
+trigInfo.Text = "Ожидание мяча..."
+trigInfo.Parent = trigCard
 
-createToggle(triggerCard, UDim2.new(1, -58, 0, 14), false, function(val)
-	state.triggerEnabled = val
+makeToggle(trigCard, UDim2.new(1, -58, 0, 12), function(v)
+	state.triggerEnabled = v
+	trigInfo.Text = v and "Активно: расчёт скорости и TTI" or "Отключено"
 end)
 
-local smashLine = Instance.new("Frame")
-smashLine.Size = UDim2.new(1, -24, 0, 42)
-smashLine.Position = UDim2.fromOffset(12, 70)
-smashLine.BackgroundColor3 = THEME.BgInput
-smashLine.BorderSizePixel = 0
-smashLine.Parent = triggerCard
-addCorner(smashLine, 8)
-addStroke(smashLine, THEME.BrightOrange, 1, 0.5)
+local smashRow = Instance.new("Frame")
+smashRow.Size = UDim2.new(1, -24, 0, 40)
+smashRow.Position = UDim2.fromOffset(12, 72)
+smashRow.BackgroundColor3 = THEME.BgInput
+smashRow.BorderSizePixel = 0
+smashRow.Parent = trigCard
+addCorner(smashRow, 8)
 
-local smashLabel = Instance.new("TextLabel")
-smashLabel.Size = UDim2.new(1, -66, 1, 0)
-smashLabel.Position = UDim2.fromOffset(10, 0)
-smashLabel.BackgroundTransparency = 1
-smashLabel.Font = Enum.Font.GothamBold
-smashLabel.TextSize = 12
-smashLabel.TextXAlignment = Enum.TextXAlignment.Left
-smashLabel.TextColor3 = THEME.BrightOrange
-smashLabel.Text = "Полный разнос (100% + аим на цель)"
-smashLabel.Parent = smashLine
+local smashLbl = Instance.new("TextLabel")
+smashLbl.Size = UDim2.new(1, -66, 1, 0)
+smashLbl.Position = UDim2.fromOffset(10, 0)
+smashLbl.BackgroundTransparency = 1
+smashLbl.Font = Enum.Font.GothamBold
+smashLbl.TextSize = 12
+smashLbl.TextXAlignment = Enum.TextXAlignment.Left
+smashLbl.TextColor3 = THEME.BrightOrange
+smashLbl.Text = "Полный разнос (Аим + Спам в клэш)"
+smashLbl.Parent = smashRow
 
-createToggle(smashLine, UDim2.new(1, -54, 0.5, -12), false, function(val)
-	state.fullSmashEnabled = val
+makeToggle(smashRow, UDim2.new(1, -54, 0.5, -12), function(v)
+	state.fullSmashEnabled = v
 end)
 
 -- 2. МАКРОС
-local macroCard = createCard(104, 2)
+local macroCard = Instance.new("Frame")
+macroCard.Size = UDim2.new(1, 0, 0, 88)
+macroCard.Position = UDim2.fromOffset(0, 136)
+macroCard.BackgroundColor3 = THEME.BgCard
+macroCard.BorderSizePixel = 0
+macroCard.Parent = content
+addCorner(macroCard, 11)
+addStroke(macroCard, THEME.NeonOrange, 1, 0.65)
 
-local macroTitle = Instance.new("TextLabel")
-macroTitle.Size = UDim2.new(1, -135, 0, 22)
-macroTitle.Position = UDim2.fromOffset(12, 12)
-macroTitle.BackgroundTransparency = 1
-macroTitle.Font = Enum.Font.GothamBold
-macroTitle.TextSize = 14
-macroTitle.TextXAlignment = Enum.TextXAlignment.Left
-macroTitle.TextColor3 = THEME.TextMain
-macroTitle.Text = "Макрос (Автоклик)"
-macroTitle.Parent = macroCard
+local macroLbl = Instance.new("TextLabel")
+macroLbl.Size = UDim2.new(1, -135, 0, 22)
+macroLbl.Position = UDim2.fromOffset(12, 12)
+macroLbl.BackgroundTransparency = 1
+macroLbl.Font = Enum.Font.GothamBold
+macroLbl.TextSize = 14
+macroLbl.TextXAlignment = Enum.TextXAlignment.Left
+macroLbl.TextColor3 = THEME.TextMain
+macroLbl.Text = "Макрос"
+macroLbl.Parent = macroCard
 
-local keybindBtn = Instance.new("TextButton")
-keybindBtn.Name = "KeybindBtn"
-keybindBtn.Size = UDim2.fromOffset(64, 26)
-keybindBtn.Position = UDim2.new(1, -130, 0, 11)
-keybindBtn.BackgroundColor3 = THEME.BgInput
-keybindBtn.Font = Enum.Font.GothamBold
-keybindBtn.TextSize = 11
-keybindBtn.TextColor3 = THEME.BrightOrange
-keybindBtn.Text = "[" .. state.macroKey.Name .. "]"
-keybindBtn.AutoButtonColor = false
-keybindBtn.Parent = macroCard
-addCorner(keybindBtn, 6)
-addStroke(keybindBtn, THEME.NeonOrange, 1, 0.35)
+local bindBtn = Instance.new("TextButton")
+bindBtn.Size = UDim2.fromOffset(64, 26)
+bindBtn.Position = UDim2.new(1, -130, 0, 11)
+bindBtn.BackgroundColor3 = THEME.BgInput
+bindBtn.Font = Enum.Font.GothamBold
+bindBtn.TextSize = 11
+bindBtn.TextColor3 = THEME.BrightOrange
+bindBtn.Text = "[F]"
+bindBtn.Parent = macroCard
+addCorner(bindBtn, 6)
 
-createToggle(macroCard, UDim2.new(1, -58, 0, 12), false, function(val)
-	state.macroEnabled = val
-	if not val then
+makeToggle(macroCard, UDim2.new(1, -58, 0, 12), function(v)
+	state.macroEnabled = v
+	if not v then
 		state.macroHolding = false
 	end
 end)
 
-local macroDesc = Instance.new("TextLabel")
-macroDesc.Size = UDim2.new(1, -24, 0, 44)
-macroDesc.Position = UDim2.fromOffset(12, 46)
-macroDesc.BackgroundTransparency = 1
-macroDesc.Font = Enum.Font.Gotham
-macroDesc.TextSize = 11
-macroDesc.TextWrapped = true
-macroDesc.TextXAlignment = Enum.TextXAlignment.Left
-macroDesc.TextYAlignment = Enum.TextYAlignment.Top
-macroDesc.TextColor3 = THEME.TextMuted
-macroDesc.Text = "Кликни на бинд справа и нажми клавишу. При зажатии кликает стабильно без перегрузки потока."
-macroDesc.Parent = macroCard
+local macroHint = Instance.new("TextLabel")
+macroHint.Size = UDim2.new(1, -24, 0, 28)
+macroHint.Position = UDim2.fromOffset(12, 46)
+macroHint.BackgroundTransparency = 1
+macroHint.Font = Enum.Font.Gotham
+macroHint.TextSize = 11
+macroHint.TextXAlignment = Enum.TextXAlignment.Left
+macroHint.TextColor3 = THEME.TextMuted
+macroHint.Text = "Нажми бинд для смены клавиши, зажимай для автоклика."
+macroHint.Parent = macroCard
 
-keybindBtn.MouseButton1Click:Connect(function()
+bindBtn.MouseButton1Click:Connect(function()
 	state.isListeningKey = true
-	keybindBtn.Text = "..."
+	bindBtn.Text = "..."
 end)
 
--- 3. ЭКИПИРОВКА АКСЕССУАРОВ ПО ID (ВИЗУАЛЬНАЯ)
-local equipCard = createCard(116, 3)
+-- 3. ВИЗУАЛЬНЫЙ АКСЕССУАР ПО ID (215718515)
+local eqCard = Instance.new("Frame")
+eqCard.Size = UDim2.new(1, 0, 0, 112)
+eqCard.Position = UDim2.fromOffset(0, 234)
+eqCard.BackgroundColor3 = THEME.BgCard
+eqCard.BorderSizePixel = 0
+eqCard.Parent = content
+addCorner(eqCard, 11)
+addStroke(eqCard, THEME.NeonOrange, 1, 0.65)
 
-local equipTitle = Instance.new("TextLabel")
-equipTitle.Size = UDim2.new(1, -24, 0, 22)
-equipTitle.Position = UDim2.fromOffset(12, 10)
-equipTitle.BackgroundTransparency = 1
-equipTitle.Font = Enum.Font.GothamBold
-equipTitle.TextSize = 14
-equipTitle.TextXAlignment = Enum.TextXAlignment.Left
-equipTitle.TextColor3 = THEME.TextMain
-equipTitle.Text = "Визуальный аксессуар по ID"
-equipTitle.Parent = equipCard
+local eqLbl = Instance.new("TextLabel")
+eqLbl.Size = UDim2.new(1, -24, 0, 22)
+eqLbl.Position = UDim2.fromOffset(12, 10)
+eqLbl.BackgroundTransparency = 1
+eqLbl.Font = Enum.Font.GothamBold
+eqLbl.TextSize = 14
+eqLbl.TextXAlignment = Enum.TextXAlignment.Left
+eqLbl.TextColor3 = THEME.TextMain
+eqLbl.Text = "Визуальный аксессуар (ID)"
+eqLbl.Parent = eqCard
 
-local idBox = Instance.new("TextBox")
-idBox.Size = UDim2.new(1, -116, 0, 34)
-idBox.Position = UDim2.fromOffset(12, 38)
-idBox.BackgroundColor3 = THEME.BgInput
-idBox.Font = Enum.Font.GothamMedium
-idBox.TextSize = 13
-idBox.PlaceholderText = "ID или ссылка (напр. 215718515)"
-idBox.PlaceholderColor3 = THEME.TextMuted
-idBox.TextColor3 = THEME.TextMain
-idBox.Text = "215718515"
-idBox.ClearTextOnFocus = false
-idBox.Parent = equipCard
-addCorner(idBox, 7)
-addStroke(idBox, THEME.NeonOrange, 1, 0.45)
+local idInput = Instance.new("TextBox")
+idInput.Size = UDim2.new(1, -116, 0, 32)
+idInput.Position = UDim2.fromOffset(12, 38)
+idInput.BackgroundColor3 = THEME.BgInput
+idInput.Font = Enum.Font.GothamMedium
+idInput.TextSize = 13
+idInput.TextColor3 = THEME.TextMain
+idInput.Text = "215718515"
+idInput.ClearTextOnFocus = false
+idInput.Parent = eqCard
+addCorner(idInput, 7)
 
-local equipBtn = Instance.new("TextButton")
-equipBtn.Size = UDim2.fromOffset(86, 34)
-equipBtn.Position = UDim2.new(1, -98, 0, 38)
-equipBtn.BackgroundColor3 = THEME.NeonOrange
-equipBtn.Font = Enum.Font.GothamBold
-equipBtn.TextSize = 12
-equipBtn.TextColor3 = THEME.BgMain
-equipBtn.Text = "Надеть"
-equipBtn.AutoButtonColor = false
-equipBtn.Parent = equipCard
-addCorner(equipBtn, 7)
+local wearBtn = Instance.new("TextButton")
+wearBtn.Size = UDim2.fromOffset(86, 32)
+wearBtn.Position = UDim2.new(1, -98, 0, 38)
+wearBtn.BackgroundColor3 = THEME.NeonOrange
+wearBtn.Font = Enum.Font.GothamBold
+wearBtn.TextSize = 12
+wearBtn.TextColor3 = THEME.BgMain
+wearBtn.Text = "Надеть"
+wearBtn.Parent = eqCard
+addCorner(wearBtn, 7)
 
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -24, 0, 22)
-statusLabel.Position = UDim2.fromOffset(12, 78)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 11
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextColor3 = THEME.TextMuted
-statusLabel.Text = "Статус: готов (215718515 — Fiery Horns)"
-statusLabel.Parent = equipCard
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size = UDim2.new(1, -24, 0, 20)
+statusLbl.Position = UDim2.fromOffset(12, 76)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Font = Enum.Font.Gotham
+statusLbl.TextSize = 11
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statusLbl.TextColor3 = THEME.TextMuted
+statusLbl.Text = "Готов: 215718515 (Fiery Horns)"
+statusLbl.Parent = eqCard
 
--- Сворачивание / разворачивание квадратика
-minimizeBtn.MouseButton1Click:Connect(function()
-	state.minimized = true
+minBtn.MouseButton1Click:Connect(function()
 	miniSquare.Position = mainFrame.Position
 	mainFrame.Visible = false
 	miniSquare.Visible = true
 end)
 
-local miniClickStart = Vector2.zero
+local miniDown = Vector2.zero
 miniSquare.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		miniClickStart = Vector2.new(input.Position.X, input.Position.Y)
+		miniDown = Vector2.new(input.Position.X, input.Position.Y)
 	end
 end)
-
 miniSquare.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		local dist = (Vector2.new(input.Position.X, input.Position.Y) - miniClickStart).Magnitude
-		if dist < 6 then
-			state.minimized = false
+		if (Vector2.new(input.Position.X, input.Position.Y) - miniDown).Magnitude < 6 then
 			mainFrame.Position = miniSquare.Position
 			miniSquare.Visible = false
 			mainFrame.Visible = true
@@ -462,189 +419,147 @@ miniSquare.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================================
--- ЛОГИКА BLADE BALL: ТРИГГЕР-БОТ + ПОЛНЫЙ РАЗНОС
+-- ТОЧНАЯ ФИЗИКА МЯЧА И РАСЧЁТ МОМЕНТА ПАРИРОВАНИЯ
 -- ============================================================================
+local trackedBall = nil
+local prevBallPos = nil
+local prevClosingSpeed = 0
 local lastParryTime = 0
-local lastParriedBall = nil
+local parriedForCurrentTarget = false
+local lastTargetName = nil
 
-local function findActiveBallForMe(rootPart)
-	local ballsFolder = Workspace:FindFirstChild("Balls")
-	if not ballsFolder then
-		return nil
+local function isBallTargetingMe(obj, part)
+	local target = part:GetAttribute("target")
+		or part:GetAttribute("Target")
+		or obj:GetAttribute("target")
+		or obj:GetAttribute("Target")
+
+	if typeof(target) == "string" and target ~= "" then
+		return target == localPlayer.Name, target
+	end
+
+	-- Запасная проверка: красный Highlight, который игра вешает на мяч при наводке на игрока
+	local hl = part:FindFirstChildOfClass("Highlight") or obj:FindFirstChildOfClass("Highlight")
+	if hl and hl.FillColor.R > 0.7 and hl.FillColor.G < 0.35 then
+		return true, localPlayer.Name
+	end
+
+	return true, nil
+end
+
+local function getTargetBall(hrp)
+	local balls = Workspace:FindFirstChild("Balls")
+	if not balls then
+		return nil, nil
 	end
 
 	local bestBall = nil
+	local bestTarget = nil
 	local bestDist = math.huge
 
-	for _, item in ipairs(ballsFolder:GetChildren()) do
-		local part = item:IsA("BasePart") and item or (item:IsA("Model") and (item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart")) or nil)
+	for _, obj in ipairs(balls:GetChildren()) do
+		local part = obj:IsA("BasePart") and obj
+			or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")) or nil)
 		if part then
-			local targetAttr = part:GetAttribute("target") or item:GetAttribute("target")
-			if targetAttr == localPlayer.Name or targetAttr == nil then
-				local d = (part.Position - rootPart.Position).Magnitude
+			local isMine, tName = isBallTargetingMe(obj, part)
+			if isMine then
+				local d = (part.Position - hrp.Position).Magnitude
 				if d < bestDist then
 					bestDist = d
 					bestBall = part
+					bestTarget = tName
 				end
 			end
 		end
 	end
 
-	return bestBall
+	return bestBall, bestTarget
 end
 
-local function getBallSpeed(ball)
-	local v = ball.AssemblyLinearVelocity.Magnitude
-	local speedAttr = ball:GetAttribute("speed") or ball:GetAttribute("Speed")
-	if typeof(speedAttr) == "number" and speedAttr > v then
-		v = speedAttr
-	end
-	local zoomies = ball:FindFirstChild("zoomies")
-	if zoomies and zoomies:IsA("BasePart") then
-		local zv = zoomies.AssemblyLinearVelocity.Magnitude
-		if zv > v then
-			v = zv
-		end
-	end
-	return v
-end
-
-local function findNearestTargetPlayer(myRoot)
-	local bestRoot = nil
-	local bestDist = math.huge
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= localPlayer and plr.Character then
-			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-			if hrp and hrp:IsA("BasePart") and hum and hum.Health > 0 then
-				local d = (hrp.Position - myRoot.Position).Magnitude
+local function getNearestEnemy(hrp)
+	local best, bestDist = nil, math.huge
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= localPlayer and p.Character then
+			local targetHrp = p.Character:FindFirstChild("HumanoidRootPart")
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if targetHrp and targetHrp:IsA("BasePart") and hum and hum.Health > 0 then
+				local d = (targetHrp.Position - hrp.Position).Magnitude
 				if d < bestDist then
 					bestDist = d
-					bestRoot = hrp
+					best = targetHrp
 				end
 			end
 		end
 	end
-	return bestRoot
+	return best
 end
 
-local function triggerParryAction(character, rootPart, ball)
+local function executeParry(char, hrp, ball)
 	if state.fullSmashEnabled then
-		local targetRoot = findNearestTargetPlayer(rootPart)
-		local aimPos = targetRoot and targetRoot.Position or ball.Position
+		local enemy = getNearestEnemy(hrp)
+		local aim = enemy and enemy.Position or ball.Position
 		local cam = Workspace.CurrentCamera
-		if cam and cam.CameraType ~= Enum.CameraType.Scriptable then
+		if cam then
 			pcall(function()
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos)
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aim)
 			end)
 		end
-		local flatAim = Vector3.new(aimPos.X, rootPart.Position.Y, aimPos.Z)
-		if (flatAim - rootPart.Position).Magnitude > 0.2 then
+		local flat = Vector3.new(aim.X, hrp.Position.Y, aim.Z)
+		if (flat - hrp.Position).Magnitude > 0.2 then
 			pcall(function()
-				rootPart.CFrame = CFrame.lookAt(rootPart.Position, flatAim)
+				hrp.CFrame = CFrame.lookAt(hrp.Position, flat)
 			end)
 		end
 	end
 
-	local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
-	local parryButtonPress = remotesFolder and remotesFolder:FindFirstChild("ParryButtonPress")
-	if parryButtonPress and parryButtonPress:IsA("RemoteEvent") then
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local parryRemote = remotes and remotes:FindFirstChild("ParryButtonPress")
+	if parryRemote and parryRemote:IsA("RemoteEvent") then
 		pcall(function()
-			parryButtonPress:FireServer()
+			parryRemote:FireServer()
 		end)
 	end
 
-	local tool = character:FindFirstChildOfClass("Tool")
+	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
 		pcall(function()
 			tool:Activate()
 		end)
 	end
-	performClick(0.025)
+	clickOnce(0.015)
 end
 
-RunService.Heartbeat:Connect(function(dt)
-	if not state.running or not state.triggerEnabled then
-		return
+-- Решение времени до удара: d = v*t + 0.5*a*t^2
+local function solveTimeToImpact(dist, closingSpeed, accel)
+	if closingSpeed <= 0.5 and accel <= 0.5 then
+		return math.huge
 	end
-
-	local character = localPlayer.Character
-	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-	if not character or not rootPart or not rootPart:IsA("BasePart") then
-		return
+	if math.abs(accel) < 1.0 then
+		return dist / math.max(closingSpeed, 1)
 	end
-
-	local ball = findActiveBallForMe(rootPart)
-	if not ball then
-		lastParriedBall = nil
-		return
+	local disc = closingSpeed * closingSpeed + 2 * accel * dist
+	if disc < 0 then
+		return dist / math.max(closingSpeed, 1)
 	end
-
-	local toPlayer = rootPart.Position - ball.Position
-	local distance = toPlayer.Magnitude
-	if distance < 0.5 then
-		return
+	local t = (-closingSpeed + math.sqrt(disc)) / accel
+	if t <= 0 then
+		return dist / math.max(closingSpeed, 1)
 	end
+	return t
+end
 
-	local dirToPlayer = toPlayer.Unit
-	local vel = ball.AssemblyLinearVelocity
-	local closingSpeed = vel:Dot(dirToPlayer)
-	local speed = math.max(getBallSpeed(ball), closingSpeed)
-	if speed < 1 then
-		return
-	end
-
-	-- Срабатываем, если мяч летит к игроку или уже близко
-	local isApproaching = closingSpeed > 2 or distance <= (state.fullSmashEnabled and 34 or 24)
-	if not isApproaching then
-		return
-	end
-
-	local ping = 0
-	pcall(function()
-		ping = localPlayer:GetNetworkPing()
-	end)
-
-	local effectiveSpeed = math.max(closingSpeed, speed * 0.85)
-	local timeToImpact = distance / effectiveSpeed
-	local pingCompensation = ping * 1.15 + math.min(dt, 0.05)
-
-	-- Увеличенный ранний порог срабатывания
-	local threshold = state.fullSmashEnabled
-		and math.clamp(1.08 + pingCompensation, 0.88, 1.90)
-		or math.clamp(0.78 + pingCompensation, 0.62, 1.40)
-
-	local speedBonus = speed * 0.15
-	local maxDist = (state.fullSmashEnabled and 88 or 64) + speedBonus
-	local cooldown = state.fullSmashEnabled and 0.05 or 0.11
-	local now = os.clock()
-
-	if distance <= maxDist and timeToImpact <= threshold and (now - lastParryTime) >= cooldown then
-		if ball ~= lastParriedBall or state.fullSmashEnabled then
-			lastParryTime = now
-			lastParriedBall = ball
-			triggerParryAction(character, rootPart, ball)
-		end
-	end
-end)
-
--- ============================================================================
--- ЛОГИКА МАКРОСА
--- ============================================================================
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
+UserInputService.InputBegan:Connect(function(input, gp)
 	if state.isListeningKey then
 		if input.UserInputType == Enum.UserInputType.Keyboard then
 			state.macroKey = input.KeyCode
-			keybindBtn.Text = "[" .. state.macroKey.Name .. "]"
+			bindBtn.Text = "[" .. input.KeyCode.Name .. "]"
 			state.isListeningKey = false
 		end
 		return
 	end
-
-	if gameProcessed then
+	if gp then
 		return
 	end
-
 	if state.macroEnabled and input.KeyCode == state.macroKey then
 		state.macroHolding = true
 	end
@@ -656,181 +571,195 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
-local macroAccumulator = 0
+local macroTimer = 0
 RunService.Heartbeat:Connect(function(dt)
-	if not state.running or not state.macroEnabled or not state.macroHolding then
-		macroAccumulator = 0
+	if not state.active then
 		return
 	end
 
-	macroAccumulator += math.min(dt, 0.1)
-	if macroAccumulator >= 0.02 then
-		macroAccumulator = 0
-		performClick(0.015)
+	if state.macroEnabled and state.macroHolding then
+		macroTimer += math.min(dt, 0.1)
+		if macroTimer >= 0.02 then
+			macroTimer = 0
+			clickOnce(0.015)
+		end
+	else
+		macroTimer = 0
+	end
+
+	if not state.triggerEnabled then
+		trackedBall = nil
+		prevBallPos = nil
+		return
+	end
+
+	local char = localPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hrp or not hrp:IsA("BasePart") then
+		trackedBall = nil
+		prevBallPos = nil
+		return
+	end
+
+	local ball, targetName = getTargetBall(hrp)
+	if not ball then
+		trackedBall = nil
+		prevBallPos = nil
+		parriedForCurrentTarget = false
+		lastTargetName = nil
+		return
+	end
+
+	-- Сбрасываем флаг отбивания, когда мяч заново перенацелился на нас
+	if targetName ~= lastTargetName then
+		lastTargetName = targetName
+		parriedForCurrentTarget = false
+	end
+
+	local safeDt = math.max(dt, 1 / 240)
+	local currentPos = ball.Position
+	local toPlayer = hrp.Position - currentPos
+	local rawDist = toPlayer.Magnitude
+
+	-- Учитываем радиус хитбокса персонажа + мяча (~4.5 студа)
+	local effectiveDist = math.max(0.1, rawDist - 4.5)
+
+	-- Вычисляем реальную скорость мяча (по дельте координат + атрибутам + физике)
+	local measuredVel = Vector3.zero
+	if trackedBall == ball and prevBallPos then
+		measuredVel = (currentPos - prevBallPos) / safeDt
+	end
+	trackedBall = ball
+	prevBallPos = currentPos
+
+	local physVel = ball.AssemblyLinearVelocity
+	local bestVel = (measuredVel.Magnitude > 1) and measuredVel or physVel
+	local dirToPlayer = (rawDist > 0.001) and (toPlayer / rawDist) or Vector3.zero
+
+	local closingSpeed = bestVel:Dot(dirToPlayer)
+	local attrSpeed = ball:GetAttribute("speed") or ball:GetAttribute("Speed")
+	if typeof(attrSpeed) == "number" and attrSpeed > closingSpeed and closingSpeed > 0 then
+		closingSpeed = math.max(closingSpeed, attrSpeed * 0.92)
+	end
+
+	-- Ускорение сближения между кадрами
+	local accel = math.clamp((closingSpeed - prevClosingSpeed) / safeDt, -50, 450)
+	prevClosingSpeed = closingSpeed
+
+	-- Если мяч улетает от нас и не вплотную, не жмём
+	if closingSpeed <= 1.5 and effectiveDist > 8 then
+		parriedForCurrentTarget = false
+		return
+	end
+
+	local ping = 0
+	pcall(function()
+		ping = localPlayer:GetNetworkPing()
+	end)
+
+	local tti = solveTimeToImpact(effectiveDist, math.max(closingSpeed, 1), accel)
+
+	-- Окно срабатывания: пол-пинга на доставку пакета + 1.5 кадра + базовый запас 0.24 сек
+	local reactionWindow = (ping * 0.55) + (safeDt * 1.5) + (state.fullSmashEnabled and 0.30 or 0.24)
+
+	-- Вблизи при быстрой перестрелке (клэш) сокращаем кулдаун
+	local isClash = effectiveDist < 14 and closingSpeed > 55
+	local cooldown = isClash and 0.04 or (state.fullSmashEnabled and 0.07 or 0.14)
+	local now = os.clock()
+
+	trigInfo.Text = string.format("V: %.0f | D: %.1f | TTI: %.2fc", closingSpeed, effectiveDist, math.min(tti, 9.99))
+
+	if tti <= reactionWindow and (now - lastParryTime) >= cooldown then
+		if (not parriedForCurrentTarget) or isClash or state.fullSmashEnabled then
+			lastParryTime = now
+			parriedForCurrentTarget = true
+			executeParry(char, hrp, ball)
+		end
 	end
 end)
 
--- ============================================================================
--- ЛОГИКА ВИЗУАЛЬНОЙ ЭКИПИРОВКИ АКСЕССУАРОВ ПО ID (КЛИЕНТСКАЯ)
--- ============================================================================
-local function loadAssetInstances(assetId)
-	if typeof(getobjects) == "function" then
-		local okObj, objs = pcall(function()
-			return getobjects("rbxassetid://" .. tostring(assetId))
-		end)
-		if okObj and type(objs) == "table" and #objs > 0 then
-			return objs
-		end
-	end
-
-	local okIns, loaded = pcall(function()
-		return InsertService:LoadLocalAsset(assetId)
-	end)
-	if okIns and typeof(loaded) == "Instance" then
-		return { loaded }
-	end
-
-	return {}
-end
-
-local function attachSingleAccessory(character, humanoid, acc)
-	local handle = acc:FindFirstChild("Handle")
-	if not handle or not handle:IsA("BasePart") then
-		return false
-	end
-
-	handle.Anchored = false
-	handle.CanCollide = false
-	handle.Massless = true
-
-	-- Ищем подходящий Attachment на персонаже или ставим на голову
-	local targetAttach = nil
-	for _, child in ipairs(handle:GetChildren()) do
-		if child:IsA("Attachment") then
-			local found = character:FindFirstChild(child.Name, true)
-			if found and found:IsA("Attachment") then
-				targetAttach = found
-				break
-			end
-		end
-	end
-
-	local head = character:FindFirstChild("Head")
-	if not targetAttach and head and head:IsA("BasePart") then
-		targetAttach = head:FindFirstChild("HatAttachment") or head:FindFirstChildWhichIsA("Attachment")
-	end
-
-	if targetAttach and targetAttach.Parent and targetAttach.Parent:IsA("BasePart") then
-		local parentPart = targetAttach.Parent
-		local accAttach = handle:FindFirstChild(targetAttach.Name) or handle:FindFirstChildWhichIsA("Attachment")
-		acc.Parent = character
-		if accAttach and accAttach:IsA("Attachment") then
-			handle.CFrame = parentPart.CFrame * targetAttach.CFrame * accAttach.CFrame:Inverse()
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = parentPart
-			weld.Part1 = handle
-			weld.Parent = handle
-		else
-			handle.CFrame = parentPart.CFrame * CFrame.new(0, 0.45, 0)
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = parentPart
-			weld.Part1 = handle
-			weld.Parent = handle
-		end
-		table.insert(state.equippedAccessories, acc)
-		return true
-	end
-
-	local okAdd = pcall(function()
-		humanoid:AddAccessory(acc)
-	end)
-	if okAdd then
-		table.insert(state.equippedAccessories, acc)
-		return true
-	end
-
-	return false
-end
-
-local function attachAccessoryVisual(assetId)
+wearBtn.MouseButton1Click:Connect(function()
 	if state.isEquipping then
 		return
 	end
-	state.isEquipping = true
-
-	local character = localPlayer.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not character or not humanoid then
-		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-		statusLabel.Text = "Статус: персонаж не загружен"
-		state.isEquipping = false
+	local numStr = string.match(idInput.Text, "%d+")
+	local assetId = numStr and tonumber(numStr)
+	if not assetId or assetId <= 0 then
+		statusLbl.Text = "Неверный ID"
 		return
 	end
 
-	statusLabel.TextColor3 = THEME.BrightOrange
-	statusLabel.Text = "Статус: загрузка ID " .. tostring(assetId) .. "..."
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local head = char and char:FindFirstChild("Head")
+	if not char or not hum then
+		statusLbl.Text = "Нет персонажа"
+		return
+	end
+
+	state.isEquipping = true
+	statusLbl.Text = "Загрузка " .. tostring(assetId) .. "..."
 
 	task.spawn(function()
-		local roots = loadAssetInstances(assetId)
-		if not state.running or not humanoid.Parent then
-			state.isEquipping = false
-			return
+		local loaded = nil
+		if typeof(getobjects) == "function" then
+			local ok, list = pcall(getobjects, "rbxassetid://" .. tostring(assetId))
+			if ok and type(list) == "table" and #list > 0 then
+				loaded = list[1]
+			end
 		end
-
-		local attachedCount = 0
-		local accessoryName = nil
-
-		for _, root in ipairs(roots) do
-			if root:IsA("Accessory") then
-				if attachSingleAccessory(character, humanoid, root) then
-					attachedCount += 1
-					accessoryName = root.Name
-				else
-					root:Destroy()
-				end
-			else
-				for _, desc in ipairs(root:GetDescendants()) do
-					if desc:IsA("Accessory") then
-						local cloneAcc = desc:Clone()
-						if attachSingleAccessory(character, humanoid, cloneAcc) then
-							attachedCount += 1
-							accessoryName = accessoryName or cloneAcc.Name
-						else
-							cloneAcc:Destroy()
-						end
-					end
-				end
-				pcall(function()
-					root:Destroy()
-				end)
+		if not loaded then
+			local ok, ins = pcall(function()
+				return InsertService:LoadLocalAsset(assetId)
+			end)
+			if ok and typeof(ins) == "Instance" then
+				loaded = ins
 			end
 		end
 
-		if attachedCount > 0 then
-			statusLabel.TextColor3 = THEME.Success
-			statusLabel.Text = "Надето (визуально): " .. tostring(accessoryName or assetId)
-		else
-			statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-			statusLabel.Text = "Не надето: проверьте ID или доступ ассета"
-		end
+		if loaded and hum.Parent then
+			local added = false
+			if loaded:IsA("Accessory") then
+				pcall(function()
+					hum:AddAccessory(loaded)
+					added = true
+				end)
+			else
+				for _, d in ipairs(loaded:GetDescendants()) do
+					if d:IsA("Accessory") then
+						local c = d:Clone()
+						pcall(function()
+							hum:AddAccessory(c)
+							added = true
+						end)
+					end
+				end
+				pcall(function()
+					loaded:Destroy()
+				end)
+			end
 
+			if not added and head and head:IsA("BasePart") then
+				local part = loaded:IsA("BasePart") and loaded or (loaded:IsA("Model") and loaded:FindFirstChildWhichIsA("BasePart", true))
+				if part then
+					pcall(function()
+						part.Anchored = false
+						part.CanCollide = false
+						part.CFrame = head.CFrame * CFrame.new(0, 0.5, 0)
+						part.Parent = char
+						local weld = Instance.new("WeldConstraint")
+						weld.Part0 = head
+						weld.Part1 = part
+						weld.Parent = part
+						added = true
+					end)
+				end
+			end
+
+			statusLbl.Text = added and ("Надето: " .. tostring(assetId)) or "Не удалось прикрепить"
+		else
+			statusLbl.Text = "Ассет не загружен"
+		end
 		state.isEquipping = false
 	end)
-end
-
-equipBtn.MouseButton1Click:Connect(function()
-	local cleaned = string.match(idBox.Text, "%d+")
-	local assetId = cleaned and tonumber(cleaned) or nil
-	if not assetId or assetId <= 0 then
-		statusLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-		statusLabel.Text = "Статус: введите корректный числовой ID"
-		return
-	end
-	attachAccessoryVisual(assetId)
-end)
-
-localPlayer.CharacterAdded:Connect(function()
-	table.clear(state.equippedAccessories)
-	lastParriedBall = nil
-	state.macroHolding = false
 end)
